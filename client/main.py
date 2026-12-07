@@ -9,6 +9,7 @@ import urllib.request
 import base64
 import re
 import threading
+import socket
 
 EXE_DIR = os.path.dirname(os.path.abspath(sys.argv[0]))
 XRAY_EXE = os.path.join(EXE_DIR, "xray.exe")
@@ -47,7 +48,7 @@ BUILTIN_SEEDS = [
     "vless://7bd8bc4a-2e7d-4bb7-9d1c-08f2b6844f9f@195.148.177.93:443?encryption=none&security=reality&sni=one.one.one.one&fp=chrome&pbk=RhfwOD2daWVEwHRoZ0FoOKhnhDD3CFX2iVJo9QIElUM&sid=2f6a9a46&t=tcp#LLAZYRIN-BACKUP-4",
 ]
 
-PROCS =[]
+PROCS = []
 
 def log(msg):
     print("[llazyrinVPN]", msg)
@@ -154,7 +155,6 @@ def fetch_all(servers):
     save_cache(servers)
 
 def ping_host(host, port, timeout=2):
-    import socket
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(timeout)
     t0 = time.time()
@@ -209,7 +209,7 @@ def download_file(url, dest):
         req = urllib.request.Request(url, headers={"User-Agent": "llazyrinVPN/1.0"})
         with urllib.request.urlopen(req, timeout=120) as r:
             data = r.read()
-        if len(data) > 10000:
+        if len(data) >10000:
             with open(dest, "wb") as f:
                 f.write(data)
             return True
@@ -252,7 +252,7 @@ def set_system_proxy(enable):
 def main():
     log("llazyrinVPN_windows — real proxy client (one exe)")
     log("Working dir: " + EXE_DIR)
-    log("Mode: SOCKS5 127.0.0.1:10808 + HTTP 10809 (no admin). TUN wintun optional.")
+    log("Mode: SOCKS5 127.0.1:10808 + HTTP10809 (no admin). TUN wintun optional.")
     servers = {}
     load_cache(servers)
     log("Loaded cache: {} servers".format(len(servers)))
@@ -269,12 +269,14 @@ def main():
     best = best_server(servers)
     if not best:
         log("No reachable server. Check internet. Exiting.")
-        input("Press Enter...")
+        print("Press Enter to close...")
+        sys.stdin.readline()
         return
     log("Best: {} {}:{} lat={}ms".format(best["name"], best["host"], best["port"], best.get("lat", -1)))
     if not ensure_binaries():
         log("Failed to download xray.exe/wintun.dll. Put them next to exe manually.")
-        input("Press Enter...")
+        print("Press Enter to close...")
+        sys.stdin.readline()
         return
     write_xray_config(best)
     log("Starting xray core ...")
@@ -283,12 +285,13 @@ def main():
     time.sleep(2)
     if p.poll() is not None:
         log("xray exited early. Check config.json / xray.exe.")
-        input("Press Enter...")
+        print("Press Enter to close...")
+        sys.stdin.readline()
         return
     set_system_proxy(True)
     log("CONNECTED. System proxy ->127.0.0.1:10808. Open browser/use apps.")
     log("Press Enter to stop, remove proxy, clean up.")
-    input()
+    sys.stdin.readline()
     log("Stopping ...")
     set_system_proxy(False)
     for pr in PROCS:
