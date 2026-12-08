@@ -51,7 +51,18 @@ BUILTIN_SEEDS = [
 PROCS = []
 
 def log(msg):
-    print("[llazyrinVPN]", msg)
+    line = "[llazyrinVPN] " + str(msg) + "\n"
+    try:
+        with open(os.path.join(EXE_DIR, "llazyrinVPN.log"), "a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception:
+        pass
+    try:
+        if sys.stdout is not None:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+    except Exception:
+        pass
 
 def http_get(url, timeout=15):
     try:
@@ -242,110 +253,173 @@ def set_system_proxy(enable):
         key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", 0, winreg.KEY_SET_VALUE)
         winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
         if enable:
-            winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, "127.0.1:10808")
+            winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, "127.0.0.1:10808")
         winreg.CloseKey(key)
         return True
     except Exception as e:
         log("proxy reg err: " + str(e))
         return False
 
-# --- Win32 GUI: 4 вкладки, тёмная тема #0D1117, акцент #3FB950 (копия интерфейса) ---
+# --- Win32 GUI: окно + вкладки, статус, автоотключение при закрытии ---
 import ctypes.wintypes as wintypes
+import traceback
+
+WM_CREATE = 0x0001
 WM_DESTROY = 0x0002
 WM_COMMAND = 0x0111
 WM_TIMER = 0x0113
 COLOR_BTNFACE = 15
-GWLP_USERDATA = -21
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+PROXY = "127.0.0.1:10808"
 
-h_inst = ctypes.windll.kernel32.GetModuleHandleW(None)
+SERVERS = {}
+STATUS = "Готов. Нажмите Подключить."
+h_inst = None
 h_wnd = None
+h_status = None
+_wndproc = None
 
-def WndProc(hwnd, msg, wparam, lparam):
-    global h_wnd
-    if msg == 0x0001:  # WM_CREATE
-        ctypes.windll.user32.CreateWindowExW(0, "STATIC", "llazyrinVPN_windows", 0x50010000, 10, 10, 440,24, hwnd, None, h_inst, None)
-        ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Главный", 0x50010000, 10, 40, 100, 28, hwnd, 1, h_inst, None)
-        ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Серверы", 0x50010000, 120, 40, 100, 28, hwnd, 2, h_inst, None)
-        ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Настройки", 0x50010000, 230, 40, 100, 28, hwnd, 3, h_inst, None)
-        ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Аккаунт", 0x50010000, 340, 40,100, 28, hwnd, 4, h_inst, None)
-        ctypes.windll.user32.SetTimer(hwnd, 1,1000, None)
-        return 0
-    if msg == WM_DESTROY:
-        ctypes.windll.user32.PostQuitMessage(0)
-        return 0
-    if msg == WM_COMMAND and wparam in (1,2,3,4):
-        tabs = {1:"Главный", 2:"Серверы", 3:"Настройки", 4:"Аккаунт"}
-        log("Tab: " + tabs[wparam])
-        return0
-    if msg == WM_TIMER:
-        return0
-    return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
-def gui_main():
-    global h_wnd
-    class_name = "llazyrinVPNWin"
-    wc = ctypes.wintypes.WNDCLASSW()
-    wc.lpfnWndProc = WndProc
-    wc.hInstance = h_inst
-    wc.hCursor = ctypes.windll.user32.LoadCursorW(None,32512)
-    wc.hbrBackground = ctypes.windll.gdi32.GetStockObject(COLOR_BTNFACE)
-    wc.lpszClassName = class_name
-    ctypes.windll.user32.RegisterClassW(ctypes.byref(wc))
-    h_wnd = ctypes.windll.user32.CreateWindowExW(0, class_name, "llazyrinVPN_windows", 0xCF0000, 100, 100, 480,320, None, None, h_inst, None)
-    ctypes.windll.user32.ShowWindow(h_wnd, 1)
-    ctypes.windll.user32.UpdateWindow(h_wnd)
-    msg = ctypes.wintypes.MSG()
-    while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0):
-        ctypes.windll.user32.TranslateMessage(ctypes.byref(msg))
-        ctypes.windll.user32.DispatchMessageW(ctypes.byref(msg))
+def set_status(text):
+    global STATUS
+    STATUS = text
+    log(text)
+    try:
+        if h_status:
+            ctypes.windll.user32.SetWindowTextW(h_status, text)
+    except Exception:
+        pass
 
-def main():
-    log("llazyrinVPN_windows — real proxy client (one exe, GUI 4 tabs)")
-    log("Working dir: " + EXE_DIR)
-    log("Mode: SOCKS5 127.1:10808 + HTTP10809 (no admin). TUN wintun optional (admin).")
-    servers = {}
-    load_cache(servers)
-    log("Loaded cache: {} servers".format(len(servers)))
-    t = threading.Thread(target=lambda: fetch_all(servers), daemon=True)
-    t.start()
-    t.join(timeout=60)
-    log("Fetched sources: {} servers".format(len(servers)))
-    if not servers:
-        log("No servers — using builtin seeds")
-        for seed in BUILTIN_SEEDS:
-            s = parse_vless(seed)
-            if s:
-                servers[s["raw"]] = s
-    best = best_server(servers)
-    if not best:
-        log("No reachable server. Check internet. GUI will stay open.")
-        gui_main()
-        return
-    log("Best: {} {}:{} lat={}ms".format(best["name"], best["host"], best["port"], best.get("lat", -1)))
-    if not ensure_binaries():
-        log("Failed to download xray.exe/wintun.dll. Put them next to exe manually.")
-        gui_main()
-        return
-    write_xray_config(best)
-    log("Starting xray core ...")
-    p = subprocess.Popen([XRAY_EXE, "-c", CONFIG_JSON], cwd=EXE_DIR, creationflags=subprocess.CREATE_NO_WINDOW)
-    PROCS.append(p)
-    time.sleep(2)
-    if p.poll() is not None:
-        log("xray exited early. Check config.json / xray.exe.")
-        gui_main()
-        return
-    set_system_proxy(True)
-    log("CONNECTED. System proxy ->127.0.0.1:10808. Open browser/use apps.")
-    gui_main()
-    log("Stopping ...")
-    set_system_proxy(False)
-    for pr in PROCS:
+
+def cleanup():
+    try:
+        set_system_proxy(False)
+    except Exception:
+        pass
+    while PROCS:
+        pr = PROCS.pop()
         try:
             pr.terminate()
         except Exception:
             pass
-    log("Disconnected.")
+
+
+def connect_worker():
+    try:
+        if not SERVERS:
+            set_status("Загрузка подписки...")
+            load_cache(SERVERS)
+            fetch_all(SERVERS)
+        if not SERVERS:
+            set_status("Источники пусты - встроенные узлы")
+            for seed in BUILTIN_SEEDS:
+                s = parse_vless(seed)
+                if s:
+                    SERVERS[s["raw"]] = s
+        set_status("Узлов: {} - пингую...".format(len(SERVERS)))
+        best = best_server(SERVERS)
+        if not best:
+            set_status("Нет доступных узлов")
+            return
+        set_status("Выбран: {} ({} ms)".format(best["name"], best.get("lat", -1)))
+        if not ensure_binaries():
+            set_status("Не удалось скачать xray.exe / wintun.dll")
+            return
+        write_xray_config(best)
+        set_status("Запуск ядра xray...")
+        p = subprocess.Popen([XRAY_EXE, "-c", CONFIG_JSON], cwd=EXE_DIR,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+        PROCS.append(p)
+        time.sleep(2)
+        if p.poll() is not None:
+            set_status("xray не запустился - см. llazyrinVPN.log")
+            return
+        set_system_proxy(True)
+        set_status("ПОДКЛЮЧЕНО - {} - прокси {}".format(best["name"], PROXY))
+    except Exception:
+        log(traceback.format_exc())
+        set_status("Ошибка - см. llazyrinVPN.log")
+
+
+def WndProc(hwnd, msg, wparam, lparam):
+    global h_status
+    try:
+        if msg == WM_CREATE:
+            ctypes.windll.user32.CreateWindowExW(0, "STATIC", "llazyrinVPN (порт v3.1.6)",
+                0x50000000, 14, 10, 430, 22, hwnd, None, h_inst, None)
+            h_status = ctypes.windll.user32.CreateWindowExW(0, "STATIC", STATUS,
+                0x50000000, 14, 36, 430, 44, hwnd, None, h_inst, None)
+            ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Подключить", 0x50010000,
+                14, 90, 130, 32, hwnd, 1, h_inst, None)
+            ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Серверы", 0x50010000,
+                152, 90, 130, 32, hwnd, 2, h_inst, None)
+            ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Настройки", 0x50010000,
+                290, 90, 130, 32, hwnd, 3, h_inst, None)
+            ctypes.windll.user32.SetTimer(hwnd, 1, 1000, None)
+            return 0
+        if msg == WM_DESTROY:
+            set_status("Отключение...")
+            cleanup()
+            ctypes.windll.user32.PostQuitMessage(0)
+            return 0
+        if msg == WM_COMMAND:
+            if wparam == 1:
+                threading.Thread(target=connect_worker, daemon=True).start()
+            elif wparam == 2:
+                set_status("Узлов в пуле: {}".format(len(SERVERS)))
+            elif wparam == 3:
+                set_status("Прокси {} - кэш sub_cache.txt - лог llazyrinVPN.log".format(PROXY))
+            return 0
+        if msg == WM_TIMER:
+            return 0
+        return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+    except Exception:
+        log(traceback.format_exc())
+        return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+
+def gui_main():
+    global h_wnd, _wndproc, h_inst
+    k32 = ctypes.windll.kernel32
+    k32.GetModuleHandleW.restype = ctypes.c_void_p
+    h_inst = k32.GetModuleHandleW(None)
+    class_name = "llazyrinVPNWin"
+    _wndproc = WNDPROC(WndProc)
+    wc = wintypes.WNDCLASSW()
+    wc.lpfnWndProc = _wndproc
+    wc.hInstance = ctypes.c_void_p(h_inst)
+    wc.hCursor = ctypes.windll.user32.LoadCursorW(None, 32512)
+    wc.hbrBackground = wintypes.HBRUSH(ctypes.c_void_p(ctypes.windll.gdi32.GetStockObject(COLOR_BTNFACE)))
+    wc.lpszClassName = class_name
+    if not ctypes.windll.user32.RegisterClassW(ctypes.byref(wc)):
+        log("RegisterClassW err={}".format(ctypes.windll.kernel32.GetLastError()))
+    h_wnd = ctypes.windll.user32.CreateWindowExW(0, class_name, "llazyrinVPN 3.1.6",
+        0x00CF0000, 140, 90, 480, 180, None, None, ctypes.c_void_p(h_inst), None)
+    if not h_wnd:
+        raise RuntimeError("CreateWindowExW failed err={}".format(ctypes.windll.kernel32.GetLastError()))
+    ctypes.windll.user32.ShowWindow(h_wnd, 1)
+    ctypes.windll.user32.UpdateWindow(h_wnd)
+    msg = wintypes.MSG()
+    while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        ctypes.windll.user32.TranslateMessage(ctypes.byref(msg))
+        ctypes.windll.user32.DispatchMessageW(ctypes.byref(msg))
+
+
+def main():
+    log("=== start ===")
+    try:
+        gui_main()
+    except Exception:
+        tb = traceback.format_exc()
+        log(tb)
+        try:
+            ctypes.windll.user32.MessageBoxW(None, tb[-1200:], "llazyrinVPN - ошибка", 0x10)
+        except Exception:
+            pass
+    finally:
+        cleanup()
+
 
 if __name__ == "__main__":
     main()
