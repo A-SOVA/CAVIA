@@ -267,7 +267,7 @@ import traceback
 class WNDCLASSW(ctypes.Structure):
     _fields_ = [
         ("style", ctypes.c_uint),
-        ("lpfnWndProc", ctypes.c_void_p),
+        ("lpfnWndProc", ctypes.c_size_t),
         ("cbClsExtra", ctypes.c_int),
         ("cbWndExtra", ctypes.c_int),
         ("hInstance", ctypes.c_void_p),
@@ -301,6 +301,57 @@ COLOR_BTNFACE = 15
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 PROXY = "127.0.0.1:10808"
+
+def _setup_protos():
+    u = ctypes.windll.user32
+    g = ctypes.windll.gdi32
+    k = ctypes.windll.kernel32
+
+    k.GetModuleHandleW.restype = ctypes.c_void_p
+    k.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+
+    u.CreateWindowExW.restype = ctypes.c_void_p
+    u.CreateWindowExW.argtypes = [ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                                  ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+                                  ctypes.c_void_p, ctypes.c_void_p]
+
+    u.DefWindowProcW.restype = ctypes.c_ssize_t
+    u.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+
+    u.GetMessageW.restype = ctypes.c_int
+    u.GetMessageW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
+
+    u.TranslateMessage.restype = ctypes.c_int
+    u.TranslateMessage.argtypes = [ctypes.c_void_p]
+    u.DispatchMessageW.restype = ctypes.c_ssize_t
+    u.DispatchMessageW.argtypes = [ctypes.c_void_p]
+
+    u.SetWindowTextW.restype = ctypes.c_int
+    u.SetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+
+    u.ShowWindow.restype = ctypes.c_int
+    u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    u.UpdateWindow.restype = ctypes.c_int
+    u.UpdateWindow.argtypes = [ctypes.c_void_p]
+
+    u.RegisterClassW.restype = ctypes.c_uint
+    u.RegisterClassW.argtypes = [ctypes.c_void_p]
+
+    u.LoadCursorW.restype = ctypes.c_void_p
+    u.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+    u.PostQuitMessage.restype = None
+    u.PostQuitMessage.argtypes = [ctypes.c_int]
+
+    g.GetStockObject.restype = ctypes.c_void_p
+    g.GetStockObject.argtypes = [ctypes.c_int]
+
+    u.MessageBoxW.restype = ctypes.c_int
+    u.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+
+
+_setup_protos()
 
 SERVERS = {}
 STATUS = "Готов. Нажмите Подключить."
@@ -410,13 +461,11 @@ def WndProc(hwnd, msg, wparam, lparam):
 
 def gui_main():
     global h_wnd, _wndproc, h_inst
-    k32 = ctypes.windll.kernel32
-    k32.GetModuleHandleW.restype = ctypes.c_void_p
-    h_inst = k32.GetModuleHandleW(None)
+    h_inst = ctypes.windll.kernel32.GetModuleHandleW(None)
     class_name = "llazyrinVPNWin"
     _wndproc = WNDPROC(WndProc)
     wc = WNDCLASSW()
-    wc.lpfnWndProc = _wndproc
+    wc.lpfnWndProc = ctypes.cast(_wndproc, ctypes.c_void_p).value
     wc.hInstance = ctypes.c_void_p(h_inst)
     wc.hCursor = ctypes.windll.user32.LoadCursorW(None, 32512)
     wc.hbrBackground = ctypes.c_void_p(ctypes.windll.gdi32.GetStockObject(COLOR_BTNFACE))
@@ -427,8 +476,8 @@ def gui_main():
         0x00CF0000, 140, 90, 480, 180, None, None, ctypes.c_void_p(h_inst), None)
     if not h_wnd:
         raise RuntimeError("CreateWindowExW failed err={}".format(ctypes.windll.kernel32.GetLastError()))
-    ctypes.windll.user32.ShowWindow(h_wnd, 1)
-    ctypes.windll.user32.UpdateWindow(h_wnd)
+    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_wnd), 1)
+    ctypes.windll.user32.UpdateWindow(ctypes.c_void_p(h_wnd))
     msg = MSG()
     while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         ctypes.windll.user32.TranslateMessage(ctypes.byref(msg))
