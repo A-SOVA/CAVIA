@@ -192,7 +192,7 @@ def write_xray_config(s):
             {"tag": "http", "port":10809, "protocol": "http"}
         ],
         "outbounds": [
-            {"protocol": "vless", "tag": "proxy", "settings": {"vnext": [{"address": s["host"], "port": s["port"], "users": [{"id": s["uuid"], "encryption": "none", "flow": s["flow"]}]}]}, stream},
+            {"protocol": "vless", "tag": "proxy", "settings": {"vnext": [{"address": s["host"], "port": s["port"], "users": [{"id": s["uuid"], "encryption": "none", "flow": s["flow"]}]}]}, "streamSettings": stream if isinstance(stream, dict) else {}},
             {"protocol": "freedom", "tag": "direct"}
         ],
         "routing": {"rules": [
