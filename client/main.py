@@ -2,82 +2,96 @@ import os
 import sys
 import json
 import time
-import ctypes
-import winreg
-import urllib.request
 import base64
 import re
-import threading
 import socket
+import threading
 import subprocess
+import traceback
+import urllib.request
+import zipfile
+import ctypes
+import ctypes.wintypes as wt
+
+APP = "llazyrinVPN"
+VER = "3.1.6"
 
 EXE_DIR = os.path.dirname(os.path.abspath(sys.argv[0]))
-XRAY_EXE = os.path.join(EXE_DIR, "xray.exe")
+SINGBOX_EXE = os.path.join(EXE_DIR, "sing-box.exe")
 WINTUN_DLL = os.path.join(EXE_DIR, "wintun.dll")
-CONFIG_JSON = os.path.join(EXE_DIR, "config.json")
+XRAY_EXE = os.path.join(EXE_DIR, "xray.exe")
+TUN_CFG = os.path.join(EXE_DIR, "tun.json")
+PROXY_CFG = os.path.join(EXE_DIR, "proxy.json")
 SUB_CACHE = os.path.join(EXE_DIR, "sub_cache.txt")
+LOG_FILE = os.path.join(EXE_DIR, "llazyrinVPN.log")
 
 SOURCES = [
-    ("PRIMARY", "https://vpn.llazyrin.ru/sub"),
-    ("VAULT", "https://llazyrin.online/api/app/servers?raw=1"),
-    ("VAULT", "https://llazyrin.online/api/app/mobile-configs"),
-    ("VAULT", "https://llazyrin.online/api/app/community/servers/top"),
-    ("GITHUB", "https://raw.githubusercontent.com/yebekhe/TVC/main/subscriptions/xray/normal/vless"),
-    ("GITHUB", "https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/Sub1.txt"),
-    ("GITHUB", "https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/Sub2.txt"),
-    ("GITHUB", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt"),
-    ("GITHUB", "https://raw.githubusercontent.com/freefq/free/master/v2"),
-    ("GITHUB", "https://raw.githubusercontent.com/mfuu/v2ray/master/v2ray"),
-    ("GITHUB", "https://raw.githubusercontent.com/aiboboxx/v2rayfree/main/v2"),
-    ("GITHUB", "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub1.txt"),
-    ("GITHUB", "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub2.txt"),
-    ("GITHUB", "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/v2ray-base64.txt"),
-    ("GITHUB", "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"),
-    ("WHITELIST", "https://raw.githubusercontent.com/d010b/custom_geoip/refs/heads/main/whitelist_url.txt"),
-    ("WHITELIST", "https://llazyrin.online/cellular_whitelist.txt"),
-    ("WHITELIST", "https://llazyrin.online/mobile_whitelist_configs.txt"),
-    ("WHITELIST", "https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt"),
-    ("WHITELIST", "https://raw.githubusercontent.com/zieng2/wl/main/vless_lite.txt"),
-    ("WHITELIST", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt"),
+    "https://vpn.llazyrin.ru/sub",
+    "https://llazyrin.online/api/app/servers?raw=1",
+    "https://llazyrin.online/api/app/mobile-configs",
+    "https://llazyrin.online/api/app/community/servers/top",
+    "https://raw.githubusercontent.com/yebekhe/TVC/main/subscriptions/xray/normal/vless",
+    "https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/Sub1.txt",
+    "https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/Sub2.txt",
+    "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
+    "https://raw.githubusercontent.com/freefq/free/master/v2",
+    "https://raw.githubusercontent.com/mfuu/v2ray/master/v2ray",
+    "https://raw.githubusercontent.com/aiboboxx/v2rayfree/main/v2",
+    "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub1.txt",
+    "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub2.txt",
+    "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/v2ray-base64.txt",
+    "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+    "https://raw.githubusercontent.com/d010b/custom_geoip/refs/heads/main/whitelist_url.txt",
+    "https://llazyrin.online/cellular_whitelist.txt",
+    "https://llazyrin.online/mobile_whitelist_configs.txt",
+    "https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt",
+    "https://raw.githubusercontent.com/zieng2/wl/main/vless_lite.txt",
+    "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt",
 ]
 
 BUILTIN_SEEDS = [
-    "vless://03786aa4-21a5-4e7c-83d6-873aafc41217@193.233.198.117:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=zT-G11tZiOO7DFJD23MCeZC3TwaUJr6NMDHW4CLif1Y&security=reality&sid=5eebb4b740000000073b14&sni=de-03.neverspy.tech&type=tcp#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%28Neverspy%29",
-    "vless://a71d6c6d-c95e-4ec1-a892-22e21733bf09@178.248.236.229:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=_3mkK8SY6YVqws73SUVPKL77tzxDVNUt4ag9J9ec-D0&security=reality&sid=d05a120d3506d2cc&sni=144.hexdey.com&type=raw#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%28Hexdey%29",
-    "vless://e1cf85dd-8de4-44de-86f9-86dd81ae677a@191.217.244.244:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=n7jBvniXhdIPJbvDf85x0Q9o067VlnnnJplSJd5KDX8&security=reality&sid=&sni=gmb.bachidze.com&type=tcp#%F0%9F%87%B5%F0%9F%87%B1%20%D0%9F%D0%BE%D0%BB%D1%8C%D1%88%D0%B0",
-    "vless://aefad5ba-0f2f-4ff9-bbb6-33c3c954efce@193.233.199.233:8443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=gateway.icloud.com&fp=chrome&pbk=G-gvvhMGDyYjowI5r23AuPbWe4INjqIAIZCFN5lCI2M&sid=5f72ca3cb6ccd3f7&type=tcp#%F0%9F%87%B8%F0%9F%87%AA%20Stockholm%20Ultra",
+    "vless://03786aa4-21a5-4e7c-83d6-873aafc41217@193.233.198.117:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=zT-G11tZiOO7DFJD23MCeZC3TwaUJr6NMDHW4CLif1Y&security=reality&sid=5eebb4b74e873b14&sni=de-03.neverspy.tech&type=tcp#Germany-Neverspy",
+    "vless://a71d6c6d-c95e-4ec1-a892-22e21733bf09@178.248.236.229:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=_3mkK8SY6YVqws73SUVPKL77tzxDVNUt4ag9J9ec-D0&security=reality&sid=d05a120d3506d2cc&sni=144.hexdey.com&type=raw#Germany-Hexdey",
+    "vless://e1cf85dd-8de4-44de-86f9-86dd81ae677a@191.217.244.244:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=n7jBvniXhdIPJbvDf85x0Q9o067VlnnnJplSJd5KDX8&security=reality&sid=&sni=gmb.bachidze.com&type=tcp#Poland",
+    "vless://aefad5ba-0f2f-4ff9-bbb6-33c3c954efce@193.233.199.233:8443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=gateway.icloud.com&fp=chrome&pbk=G-gvvhMGDyYjowI5r23AuPbWe4INjqIAIZCFN5lCI2M&sid=5f72ca3cb6ccd3f7&type=tcp#Stockholm",
 ]
 
+SERVERS = {}
 PROCS = []
+STATUS = ["Готов", "Нажмите ПОДКЛЮЧИТЬ"]
+MODE = ["tun"]
+
 
 def log(msg):
-    line = "[llazyrinVPN] " + str(msg) + "\n"
+    line = "[%s] %s" % (APP, msg)
     try:
-        with open(os.path.join(EXE_DIR, "llazyrinVPN.log"), "a", encoding="utf-8") as f:
-            f.write(line)
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
     except Exception:
         pass
     try:
         if sys.stdout is not None:
-            sys.stdout.write(line)
+            sys.stdout.write(line + "\n")
             sys.stdout.flush()
     except Exception:
         pass
 
-def http_get(url, timeout=15):
+
+def http_get(url, timeout=12):
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "okhttp/4.12.0"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read().decode("utf-8", "replace")
-    except Exception as e:
-        log("fetch err: " + url + " " + str(e))
+    except Exception:
         return ""
 
-def b64decode_safe(data):
+
+def b64(data):
     try:
         return base64.b64decode(data).decode("utf-8", "replace")
     except Exception:
         return data
+
 
 def parse_vless(line):
     if not line.startswith("vless://"):
@@ -85,89 +99,88 @@ def parse_vless(line):
     try:
         at = line.index("@")
         uuid = line[8:at]
-        rest = line[at+1:]
+        rest = line[at + 1:]
         qm = rest.find("?")
-        hashpos = rest.find("#")
-        end = qm if qm != -1 else (hashpos if hashpos != -1 else len(rest))
-        hostpart = rest[:end]
-        colon = hostpart.find(":")
-        if colon == -1:
+        hm = rest.find("#")
+        end = qm if qm != -1 else (hm if hm != -1 else len(rest))
+        hp = rest[:end]
+        c = hp.find(":")
+        if c == -1:
             return None
-        host = hostpart[:colon]
-        port = int(hostpart[colon+1:end])
+        host = hp[:c]
+        port = int(hp[c + 1:end])
         q = ""
         if qm != -1:
-            qend = hashpos if hashpos != -1 else len(rest)
-            q = rest[qm+1:qend]
-        params = dict(p.split("=", 1) for p in q.split("&") if "=" in p)
-        pbk = params.get("pbk", "")
-        sni = params.get("sni", host)
-        sid = params.get("sid", "")
-        fp = params.get("fp", "chrome")
-        flow = params.get("flow", "none")
-        sec = params.get("security", "")
-        typ = params.get("type", "tcp")
-        is_reality = (pbk and sec == "reality")
+            qe = hm if hm != -1 else len(rest)
+            q = rest[qm + 1:qe]
+        p = dict(x.split("=", 1) for x in q.split("&") if "=" in x)
+        pbk = p.get("pbk", "")
+        sec = p.get("security", "")
+        typ = p.get("type", "tcp")
+        is_reality = bool(pbk) and sec == "reality"
         if not is_reality and typ != "ws":
             return None
-        name = host
-        if hashpos != -1:
-            name = rest[hashpos+1:]
-        return {"host": host, "port": port, "uuid": uuid, "pbk": pbk, "sni": sni, "sid": sid,
-                "fp": fp, "flow": flow, "type": typ, "is_reality": is_reality, "name": name, "raw": line}
+        name = rest[hm + 1:] if hm != -1 else host
+        return {
+            "name": name[:40], "host": host, "port": port, "uuid": uuid,
+            "pbk": pbk, "sni": p.get("sni", host), "sid": p.get("sid", ""),
+            "fp": p.get("fp", "chrome"), "flow": p.get("flow", ""),
+            "type": typ, "is_reality": is_reality, "raw": line,
+        }
     except Exception:
         return None
 
-def feed_text(text, servers):
+
+def feed(text):
     text = text.strip()
     if not text:
         return
-    looks_b64 = all(c.isalnum() or c in "+/=\r\n" for c in text[:512])
-    if looks_b64 and len(text) > 64 and not text.startswith("vless://"):
-        dec = b64decode_safe(text)
-        if dec and "vless://" in dec:
-            text = dec
+    if not text.startswith("vless://") and len(text) > 64:
+        if all(ch.isalnum() or ch in "+/=\r\n" for ch in text[:300]):
+            d = b64(text)
+            if "vless://" in d:
+                text = d
     for line in re.split(r"[\r\n ]+", text):
         line = line.strip()
         if line.startswith("vless://"):
             s = parse_vless(line)
-            if s and s["raw"] not in servers:
-                servers[s["raw"]] = s
+            if s and s["raw"] not in SERVERS:
+                SERVERS[s["raw"]] = s
 
-def load_cache(servers):
-    if os.path.exists(SUB_CACHE):
-        try:
-            with open(SUB_CACHE, "r", encoding="utf-8") as f:
-                feed_text(f.read(), servers)
-        except Exception:
-            pass
 
-def save_cache(servers):
+def load_cache():
     try:
-        with open(SUB_CACHE, "w", encoding="utf-8") as f:
-            for raw in servers:
-                f.write(raw + "\n")
+        if os.path.exists(SUB_CACHE):
+            with open(SUB_CACHE, "r", encoding="utf-8") as f:
+                feed(f.read())
     except Exception:
         pass
 
-def fetch_all(servers):
-    for i, (cat, url) in enumerate(SOURCES):
-        data = http_get(url, 15)
-        if data:
-            feed_text(data, servers)
-        log("fetched {}/{}".format(i+1, len(SOURCES)))
-        if len(servers) >= 10:
+
+def save_cache():
+    try:
+        with open(SUB_CACHE, "w", encoding="utf-8") as f:
+            f.write("\n".join(SERVERS.keys()))
+    except Exception:
+        pass
+
+
+def fetch_all():
+    for url in SOURCES:
+        if len(SERVERS) >= 40:
             break
-    if not servers:
+        feed(http_get(url))
+    if not SERVERS:
         for seed in BUILTIN_SEEDS:
             s = parse_vless(seed)
             if s:
-                servers[s["raw"]] = s
-    save_cache(servers)
+                SERVERS[s["raw"]] = s
+    save_cache()
 
-def ping_host(host, port, timeout=2):
+
+def ping(host, port, t=1.5):
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(timeout)
+    s.settimeout(t)
     t0 = time.time()
     try:
         s.connect((host, port))
@@ -177,210 +190,190 @@ def ping_host(host, port, timeout=2):
     finally:
         s.close()
 
-def best_server(servers):
+
+def best_server():
     best = None
-    best_lat =100000
-    for raw, s in servers.items():
-        lat = ping_host(s["host"], s["port"], 2)
+    best_lat = 99999
+    for s in list(SERVERS.values()):
+        lat = ping(s["host"], s["port"])
         s["lat"] = lat
         if 0 <= lat < best_lat:
             best_lat = lat
             best = s
     return best
 
-def write_xray_config(s):
-    if s["is_reality"]:
-        stream = '"streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":"{}","fingerprint":"{}","publicKey":"{}","shortId":"{}","spiderX":"/"}}'.format(
-            s["sni"], s["fp"], s["pbk"], s["sid"])
-    else:
-        stream = '"streamSettings":{"network":"ws","security":"tls","tlsSettings":{"serverName":"{}"},"wsSettings":{"path":"/","headers":{"Host":"{}"}}}'.format(
-            s["sni"], s["sni"])
-    cfg = {
-        "log": {"loglevel": "warning"},
-        "dns": {"servers": ["1.1.1.1", "8.8.8.8"]},
-        "inbounds": [
-            {"tag": "socks", "port":10808, "protocol": "socks", "settings": {"udp": True}},
-            {"tag": "http", "port":10809, "protocol": "http"}
-        ],
-        "outbounds": [
-            {"protocol": "vless", "tag": "proxy", "settings": {"vnext": [{"address": s["host"], "port": s["port"], "users": [{"id": s["uuid"], "encryption": "none", "flow": s["flow"]}]}]}, "streamSettings": stream if isinstance(stream, dict) else {}},
-            {"protocol": "freedom", "tag": "direct"}
-        ],
-        "routing": {"rules": [
-            {"type": "field", "domain": ["geosite:category-ru", "full:llazyrin.online"], "outboundTag": "direct"},
-            {"type": "field", "ip": ["geoip:private", "geoip:ru"], "outboundTag": "direct"}
-        ]}
-    }
-    with open(CONFIG_JSON, "w", encoding="utf-8") as f:
-        json.dump(cfg, f)
-    return True
 
-def download_file(url, dest):
+def download(url, dest):
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "llazyrinVPN/1.0"})
-        with urllib.request.urlopen(req, timeout=120) as r:
+        req = urllib.request.Request(url, headers={"User-Agent": APP + "/" + VER})
+        with urllib.request.urlopen(req, timeout=180) as r:
             data = r.read()
-        if len(data) >10000:
+        if len(data) > 20000:
             with open(dest, "wb") as f:
                 f.write(data)
             return True
     except Exception as e:
-        log("download err: " + str(e))
+        log("download fail %s: %s" % (url, e))
     return False
 
-def ensure_binaries():
-    if os.path.exists(XRAY_EXE) and os.path.exists(WINTUN_DLL):
-        return True
-    log("Downloading xray.exe + wintun.dll ...")
-    if not os.path.exists(XRAY_EXE):
-        zip_path = os.path.join(EXE_DIR, "xray.zip")
-        if download_file("https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip", zip_path):
+
+def extract(zip_path, suffix, out_path):
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            for name in z.namelist():
+                if name.lower().endswith(suffix.lower()):
+                    with open(out_path, "wb") as f:
+                        f.write(z.read(name))
+                    return True
+    except Exception as e:
+        log("extract fail: %s" % e)
+    return False
+
+
+def ensure_singbox():
+    ok = True
+    if not os.path.exists(SINGBOX_EXE):
+        url = "https://github.com/SagerNet/sing-box/releases/download/v1.9.7/sing-box-1.9.7-windows-amd64.zip"
+        zp = os.path.join(EXE_DIR, "singbox.zip")
+        if download(url, zp):
+            ok = extract(zp, "sing-box.exe", SINGBOX_EXE) and ok
+    if not os.path.exists(WINTUN_DLL):
+        url = "https://www.wintun.net/builds/wintun-0.14.1.zip"
+        zp = os.path.join(EXE_DIR, "wintun.zip")
+        if download(url, zp):
             try:
-                import zipfile
-                with zipfile.ZipFile(zip_path) as z:
+                with zipfile.ZipFile(zp) as z:
                     for name in z.namelist():
-                        if name.endswith("xray.exe"):
-                            with open(XRAY_EXE, "wb") as f:
+                        if name.lower().endswith("amd64/wintun.dll") or name.lower().endswith("bin/wintun.dll"):
+                            with open(WINTUN_DLL, "wb") as f:
                                 f.write(z.read(name))
+                            break
             except Exception:
                 pass
-    if not os.path.exists(WINTUN_DLL):
-        download_file("https://github.com/SecularBob/Wintun/raw/refs/heads/main/bin/x64/wintun.dll", WINTUN_DLL)
-    return os.path.exists(XRAY_EXE) and os.path.exists(WINTUN_DLL)
+    return os.path.exists(SINGBOX_EXE) and os.path.exists(WINTUN_DLL)
 
-def set_system_proxy(enable):
-    try:
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", 0, winreg.KEY_SET_VALUE)
-        winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
-        if enable:
-            winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, "127.0.0.1:10808")
-        winreg.CloseKey(key)
+
+def ensure_xray():
+    if os.path.exists(XRAY_EXE):
         return True
-    except Exception as e:
-        log("proxy reg err: " + str(e))
-        return False
-
-# --- Win32 GUI: окно + вкладки, статус, автоотключение при закрытии ---
-import ctypes.wintypes as wintypes
-import traceback
-
-class WNDCLASSW(ctypes.Structure):
-    _fields_ = [
-        ("style", ctypes.c_uint),
-        ("lpfnWndProc", ctypes.c_size_t),
-        ("cbClsExtra", ctypes.c_int),
-        ("cbWndExtra", ctypes.c_int),
-        ("hInstance", ctypes.c_void_p),
-        ("hIcon", ctypes.c_void_p),
-        ("hCursor", ctypes.c_void_p),
-        ("hbrBackground", ctypes.c_void_p),
-        ("lpszMenuName", ctypes.c_wchar_p),
-        ("lpszClassName", ctypes.c_wchar_p),
-    ]
+    zp = os.path.join(EXE_DIR, "xray.zip")
+    if download("https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip", zp):
+        return extract(zp, "xray.exe", XRAY_EXE)
+    return False
 
 
-class POINT(ctypes.Structure):
-    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+def write_tun_config(s):
+    tls = {
+        "enabled": True,
+        "server_name": s["sni"] or s["host"],
+        "utls": {"enabled": True, "fingerprint": s["fp"] or "chrome"},
+    }
+    if s["is_reality"]:
+        tls["reality"] = {"enabled": True, "public_key": s["pbk"], "short_id": s["sid"]}
+    out = {
+        "type": "vless",
+        "tag": "proxy",
+        "server": s["host"],
+        "server_port": s["port"],
+        "uuid": s["uuid"],
+        "tls": tls,
+    }
+    if s["flow"] and s["flow"] != "none":
+        out["flow"] = s["flow"]
+    if s["type"] == "ws":
+        out["transport"] = {"type": "ws", "path": "/", "headers": {"Host": s["sni"] or s["host"]}}
+    cfg = {
+        "log": {"level": "warn"},
+        "dns": {
+            "servers": [{"tag": "dns", "address": "1.1.1.1", "detour": "proxy"}],
+            "final": "dns",
+        },
+        "inbounds": [{
+            "type": "tun",
+            "tag": "tun-in",
+            "address": ["172.19.0.1/30"],
+            "mtu": 1500,
+            "auto_route": True,
+            "strict_route": True,
+            "stack": "mixed",
+        }],
+        "outbounds": [out, {"type": "direct", "tag": "direct"}],
+        "route": {
+            "rules": [{"ip_is_private": True, "outbound": "direct"}],
+            "final": "proxy",
+            "auto_detect_interface": True,
+        },
+    }
+    with open(TUN_CFG, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False)
+    return True
 
 
-class MSG(ctypes.Structure):
-    _fields_ = [
-        ("hwnd", ctypes.c_void_p),
-        ("message", ctypes.c_uint),
-        ("wParam", ctypes.c_size_t),
-        ("lParam", ctypes.c_ssize_t),
-        ("time", ctypes.c_uint),
-        ("pt", POINT),
-    ]
-
-WM_CREATE = 0x0001
-WM_DESTROY = 0x0002
-WM_COMMAND = 0x0111
-WM_TIMER = 0x0113
-COLOR_BTNFACE = 15
-LRESULT = ctypes.c_ssize_t
-WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-PROXY = "127.0.0.1:10808"
-
-def _setup_protos():
-    u = ctypes.windll.user32
-    g = ctypes.windll.gdi32
-    k = ctypes.windll.kernel32
-
-    k.GetModuleHandleW.restype = ctypes.c_void_p
-    k.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
-
-    u.CreateWindowExW.restype = ctypes.c_void_p
-    u.CreateWindowExW.argtypes = [ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p,
-                                  ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                  ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
-                                  ctypes.c_void_p, ctypes.c_void_p]
-
-    u.DefWindowProcW.restype = ctypes.c_ssize_t
-    u.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
-
-    u.GetMessageW.restype = ctypes.c_int
-    u.GetMessageW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
-
-    u.TranslateMessage.restype = ctypes.c_int
-    u.TranslateMessage.argtypes = [ctypes.c_void_p]
-    u.DispatchMessageW.restype = ctypes.c_ssize_t
-    u.DispatchMessageW.argtypes = [ctypes.c_void_p]
-
-    u.SetWindowTextW.restype = ctypes.c_int
-    u.SetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
-
-    u.ShowWindow.restype = ctypes.c_int
-    u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    u.UpdateWindow.restype = ctypes.c_int
-    u.UpdateWindow.argtypes = [ctypes.c_void_p]
-
-    u.RegisterClassW.restype = ctypes.c_uint
-    u.RegisterClassW.argtypes = [ctypes.c_void_p]
-
-    u.LoadCursorW.restype = ctypes.c_void_p
-    u.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-
-    u.PostQuitMessage.restype = None
-    u.PostQuitMessage.argtypes = [ctypes.c_int]
-
-    g.GetStockObject.restype = ctypes.c_void_p
-    g.GetStockObject.argtypes = [ctypes.c_int]
-
-    u.MessageBoxW.restype = ctypes.c_int
-    u.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+def write_proxy_config(s):
+    if s["is_reality"]:
+        stream = {
+            "network": "tcp",
+            "security": "reality",
+            "realitySettings": {
+                "serverName": s["sni"], "fingerprint": s["fp"] or "chrome",
+                "publicKey": s["pbk"], "shortId": s["sid"], "spiderX": "/",
+            },
+        }
+    else:
+        stream = {
+            "network": "ws", "security": "tls",
+            "tlsSettings": {"serverName": s["sni"] or s["host"]},
+            "wsSettings": {"path": "/", "headers": {"Host": s["sni"] or s["host"]}},
+        }
+    cfg = {
+        "log": {"loglevel": "warning"},
+        "inbounds": [
+            {"tag": "socks", "port": 10808, "protocol": "socks", "settings": {"udp": True}},
+            {"tag": "http", "port": 10809, "protocol": "http"},
+        ],
+        "outbounds": [
+            {
+                "protocol": "vless", "tag": "proxy",
+                "settings": {"vnext": [{"address": s["host"], "port": s["port"],
+                                        "users": [{"id": s["uuid"], "encryption": "none",
+                                                   "flow": s["flow"] or "none"}]}]},
+                "streamSettings": stream,
+            },
+            {"protocol": "freedom", "tag": "direct"},
+        ],
+    }
+    with open(PROXY_CFG, "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+    return True
 
 
-_setup_protos()
-
-SERVERS = {}
-STATUS = "Готов. Нажмите Подключить."
-h_inst = None
-h_wnd = None
-h_status = None
-_wndproc = None
-
-
-def set_status(text):
-    global STATUS
-    STATUS = text
-    log(text)
+def set_proxy(enable):
     try:
-        if h_status:
-            ctypes.windll.user32.SetWindowTextW(h_status, text)
+        key = __import__("winreg").OpenKey(
+            __import__("winreg").HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", 0,
+            __import__("winreg").KEY_SET_VALUE)
+        __import__("winreg").SetValueEx(key, "ProxyEnable", 0, __import__("winreg").REG_DWORD, 1 if enable else 0)
+        if enable:
+            __import__("winreg").SetValueEx(key, "ProxyServer", 0, __import__("winreg").REG_SZ, "127.0.0.1:10808")
+        __import__("winreg").CloseKey(key)
     except Exception:
         pass
+
+
+def is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
 
 
 def cleanup():
-    try:
-        set_system_proxy(False)
-    except Exception:
-        pass
+    set_proxy(False)
     while PROCS:
-        pr = PROCS.pop()
+        p = PROCS.pop()
         try:
-            pr.terminate()
+            p.terminate()
         except Exception:
             pass
 
@@ -388,111 +381,381 @@ def cleanup():
 def connect_worker():
     try:
         if not SERVERS:
-            set_status("Загрузка подписки...")
-            load_cache(SERVERS)
-            fetch_all(SERVERS)
+            STATUS[:] = ["Загрузка подписок...", "21 источник"]
+            load_cache()
+            fetch_all()
         if not SERVERS:
-            set_status("Источники пусты - встроенные узлы")
-            for seed in BUILTIN_SEEDS:
-                s = parse_vless(seed)
-                if s:
-                    SERVERS[s["raw"]] = s
-        set_status("Узлов: {} - пингую...".format(len(SERVERS)))
-        best = best_server(SERVERS)
+            STATUS[:] = ["Нет узлов", "Проверьте интернет"]
+            return
+        STATUS[:] = ["Пингую узлы...", "Всего: %d" % len(SERVERS)]
+        best = best_server()
         if not best:
-            set_status("Нет доступных узлов")
+            STATUS[:] = ["Узлы недоступны", "Проверьте интернет"]
             return
-        set_status("Выбран: {} ({} ms)".format(best["name"], best.get("lat", -1)))
-        if not ensure_binaries():
-            set_status("Не удалось скачать xray.exe / wintun.dll")
-            return
-        write_xray_config(best)
-        set_status("Запуск ядра xray...")
-        p = subprocess.Popen([XRAY_EXE, "-c", CONFIG_JSON], cwd=EXE_DIR,
-                             creationflags=subprocess.CREATE_NO_WINDOW)
-        PROCS.append(p)
+        STATUS[:] = ["Выбран: %s" % best["name"], "%s:%d · %d ms" % (best["host"], best["port"], best.get("lat", -1))]
+        if is_admin() and ensure_singbox():
+            write_tun_config(best)
+            STATUS[:] = ["Запуск TUN...", "sing-box · %s" % best["name"]]
+            p = subprocess.Popen([SINGBOX_EXE, "run", "-c", TUN_CFG], cwd=EXE_DIR,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+            PROCS.append(p)
+            MODE[0] = "tun"
+        else:
+            if not ensure_xray():
+                STATUS[:] = ["Нет ядра", "sing-box/xray не скачались"]
+                return
+            write_proxy_config(best)
+            STATUS[:] = ["Запуск прокси...", "xray · %s" % best["name"]]
+            p = subprocess.Popen([XRAY_EXE, "-c", PROXY_CFG], cwd=EXE_DIR,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+            PROCS.append(p)
+            set_proxy(True)
+            MODE[0] = "proxy"
         time.sleep(2)
-        if p.poll() is not None:
-            set_status("xray не запустился - см. llazyrinVPN.log")
+        if PROCS and PROCS[0].poll() is not None:
+            STATUS[:] = ["Не удалось запустить ядро", "См. llazyrinVPN.log"]
             return
-        set_system_proxy(True)
-        set_status("ПОДКЛЮЧЕНО - {} - прокси {}".format(best["name"], PROXY))
+        if MODE[0] == "tun":
+            STATUS[:] = ["ПОДКЛЮЧЕНО (TUN)", "%s · весь трафик" % best["name"]]
+        else:
+            STATUS[:] = ["ПОДКЛЮЧЕНО (прокси)", "%s · 127.0.0.1:10808" % best["name"]]
     except Exception:
         log(traceback.format_exc())
-        set_status("Ошибка - см. llazyrinVPN.log")
+        STATUS[:] = ["Ошибка", "См. llazyrinVPN.log"]
 
 
-def WndProc(hwnd, msg, wparam, lparam):
-    global h_status
+# ---------------- GUI (тёмная тема, 4 вкладки) ----------------
+
+WM_CREATE = 0x0001
+WM_DESTROY = 0x0002
+WM_CLOSE = 0x0010
+WM_COMMAND = 0x0111
+WM_TIMER = 0x0113
+WM_ERASEBKGND = 0x0014
+WM_DRAWITEM = 0x002B
+WM_CTLCOLORSTATIC = 0x0138
+WM_CTLCOLORLISTBOX = 0x0134
+
+BS_OWNERDRAW = 0x0000000B
+WS_CHILD = 0x40000000
+WS_VISIBLE = 0x10000000
+WS_VSCROLL = 0x00200000
+WS_BORDER = 0x00800000
+LBS_NOINTEGRALHEIGHT = 0x00000100
+
+
+def rgb(r, g, b):
+    return r | (g << 8) | (b << 16)
+
+
+C_BG = rgb(13, 17, 23)
+C_CARD = rgb(22, 27, 34)
+C_ACCENT = rgb(63, 185, 80)
+C_RED = rgb(248, 81, 73)
+C_TEXT = rgb(230, 237, 243)
+C_DIM = rgb(139, 148, 158)
+C_LINE = rgb(48, 54, 61)
+
+
+class RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+class DRAWITEMSTRUCT(ctypes.Structure):
+    _fields_ = [("CtlType", ctypes.c_uint), ("CtlID", ctypes.c_uint),
+                ("itemID", ctypes.c_uint), ("itemAction", ctypes.c_uint),
+                ("itemState", ctypes.c_uint), ("hwndItem", ctypes.c_void_p),
+                ("hDC", ctypes.c_void_p), ("rcItem", RECT),
+                ("itemData", ctypes.c_size_t)]
+
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t)
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [("style", ctypes.c_uint), ("lpfnWndProc", ctypes.c_size_t),
+                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                ("hInstance", ctypes.c_void_p), ("hIcon", ctypes.c_void_p),
+                ("hCursor", ctypes.c_void_p), ("hbrBackground", ctypes.c_void_p),
+                ("lpszMenuName", ctypes.c_wchar_p), ("lpszClassName", ctypes.c_wchar_p)]
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class MSG(ctypes.Structure):
+    _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint),
+                ("wParam", ctypes.c_size_t), ("lParam", ctypes.c_ssize_t),
+                ("time", ctypes.c_uint), ("pt", POINT)]
+
+
+h_inst = None
+h_wnd = None
+h_title = None
+h_status = None
+h_hint = None
+h_connect = None
+h_list = None
+h_refresh = None
+h_settings = None
+h_account = None
+h_tab = [None, None, None, None]
+h_brush_bg = None
+h_font = None
+h_font_big = None
+_wndproc = None
+TAB = [0]
+CTRL_TEXT = {}
+
+
+def protos():
+    u = ctypes.windll.user32
+    g = ctypes.windll.gdi32
+    k = ctypes.windll.kernel32
+    k.GetModuleHandleW.restype = ctypes.c_void_p
+    k.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+    u.CreateWindowExW.restype = ctypes.c_void_p
+    u.CreateWindowExW.argtypes = [ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                                  ctypes.c_uint, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    u.DefWindowProcW.restype = ctypes.c_ssize_t
+    u.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    u.GetMessageW.restype = ctypes.c_int
+    u.GetMessageW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
+    u.TranslateMessage.restype = ctypes.c_int
+    u.TranslateMessage.argtypes = [ctypes.c_void_p]
+    u.DispatchMessageW.restype = ctypes.c_ssize_t
+    u.DispatchMessageW.argtypes = [ctypes.c_void_p]
+    u.SetWindowTextW.restype = ctypes.c_int
+    u.SetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    u.ShowWindow.restype = ctypes.c_int
+    u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    u.UpdateWindow.restype = ctypes.c_int
+    u.UpdateWindow.argtypes = [ctypes.c_void_p]
+    u.RegisterClassW.restype = ctypes.c_uint
+    u.RegisterClassW.argtypes = [ctypes.c_void_p]
+    u.LoadCursorW.restype = ctypes.c_void_p
+    u.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    u.PostQuitMessage.restype = None
+    u.PostQuitMessage.argtypes = [ctypes.c_int]
+    u.SetTimer.restype = ctypes.c_size_t
+    u.SetTimer.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint, ctypes.c_void_p]
+    u.MessageBoxW.restype = ctypes.c_int
+    u.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+    u.DrawTextW.restype = ctypes.c_int
+    u.DrawTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint]
+    u.SendMessageW.restype = ctypes.c_ssize_t
+    u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+    g.CreateSolidBrush.restype = ctypes.c_void_p
+    g.CreateSolidBrush.argtypes = [ctypes.c_uint]
+    g.DeleteObject.restype = ctypes.c_int
+    g.DeleteObject.argtypes = [ctypes.c_void_p]
+    g.GetStockObject.restype = ctypes.c_void_p
+    g.GetStockObject.argtypes = [ctypes.c_int]
+    g.SetTextColor.restype = ctypes.c_uint
+    g.SetTextColor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    g.SetBkMode.restype = ctypes.c_int
+    g.SetBkMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    g.SelectObject.restype = ctypes.c_void_p
+    g.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    g.CreateFontW.restype = ctypes.c_void_p
+    g.CreateFontW.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                              ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint,
+                              ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint,
+                              ctypes.c_uint, ctypes.c_wchar_p]
+
+
+def fill(hdc, rc, color):
+    br = ctypes.windll.gdi32.CreateSolidBrush(color)
+    ctypes.windll.user32.FillRect(ctypes.c_void_p(hdc), ctypes.byref(rc), ctypes.c_void_p(br))
+    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(br))
+
+
+def draw_bg(hdc, rc):
+    fill(hdc, rc, C_BG)
+
+
+def paint_button(lp):
+    dis = ctypes.cast(lp, ctypes.POINTER(DRAWITEMSTRUCT)).contents
+    hdc = dis.hDC
+    rc = dis.rcItem
+    cid = dis.CtlID
+    text = CTRL_TEXT.get(cid, "")
+    if cid == 1:
+        color = C_RED if STATUS[0].startswith("ПОДКЛЮЧЕНО") else C_ACCENT
+        fill(hdc, rc, color)
+        tcol = rgb(13, 17, 23)
+        font = h_font_big
+    elif cid in (10, 11, 12, 13):
+        active = (cid - 10) == TAB[0]
+        fill(hdc, rc, C_CARD if not active else C_LINE)
+        tcol = C_ACCENT if active else C_DIM
+        font = h_font
+    else:
+        fill(hdc, rc, C_CARD)
+        tcol = C_TEXT
+        font = h_font
+    ctypes.windll.gdi32.SetBkMode(ctypes.c_void_p(hdc), 1)
+    ctypes.windll.gdi32.SetTextColor(ctypes.c_void_p(hdc), tcol)
+    old = ctypes.windll.gdi32.SelectObject(ctypes.c_void_p(hdc), ctypes.c_void_p(font))
+    ctypes.windll.user32.DrawTextW(ctypes.c_void_p(hdc), text, -1, ctypes.byref(rc),
+                                   0x00000001 | 0x00000004 | 0x00000020)
+    ctypes.windll.gdi32.SelectObject(ctypes.c_void_p(hdc), ctypes.c_void_p(old))
+    return 1
+
+
+def refresh_list():
+    if not h_list:
+        return
+    ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0143, 0, None)  # LB_RESETCONTENT
+    for s in list(SERVERS.values())[:200]:
+        lat = s.get("lat", -1)
+        label = "%s  |  %s:%d  |  %s" % (s["name"], s["host"], s["port"],
+                                         ("%d ms" % lat) if lat >= 0 else "-")
+        ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0180, 0, ctypes.c_wchar_p(label))  # LB_ADDSTRING
+
+
+def set_tab(i):
+    TAB[0] = i
+    show_list = (i == 1)
+    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_list), 5 if show_list else 0)
+    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_refresh), 5 if show_list else 0)
+    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_settings), 5 if i == 2 else 0)
+    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_account), 5 if i == 3 else 0)
+    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_hint), 5 if i == 0 else 0)
+    if show_list:
+        refresh_list()
+
+
+def WndProc(hwnd, msg, wp, lp):
+    global h_status, h_hint, h_connect, h_list, h_refresh, h_settings, h_account
     try:
         if msg == WM_CREATE:
-            ctypes.windll.user32.CreateWindowExW(0, "STATIC", "llazyrinVPN (порт v3.1.6)",
-                0x50000000, 14, 10, 430, 22, hwnd, None, h_inst, None)
-            h_status = ctypes.windll.user32.CreateWindowExW(0, "STATIC", STATUS,
-                0x50000000, 14, 36, 430, 44, hwnd, None, h_inst, None)
-            ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Подключить", 0x50010000,
-                14, 90, 130, 32, hwnd, 1, h_inst, None)
-            ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Серверы", 0x50010000,
-                152, 90, 130, 32, hwnd, 2, h_inst, None)
-            ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Настройки", 0x50010000,
-                290, 90, 130, 32, hwnd, 3, h_inst, None)
-            ctypes.windll.user32.SetTimer(hwnd, 1, 1000, None)
+            mk = ctypes.windll.user32.CreateWindowExW
+            mk(0, "STATIC", APP + "  " + VER, 0x50000000, 16, 10, 460, 24, hwnd, None, h_inst, None)
+            for i, (cid, label) in enumerate([(10, "Главный"), (11, "Серверы"),
+                                              (12, "Настройки"), (13, "Аккаунт")]):
+                CTRL_TEXT[cid] = label
+                h_tab[i] = mk(0, "BUTTON", label, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                              16 + i * 118, 42, 112, 26, hwnd, cid, h_inst, None)
+            h_status = mk(0, "STATIC", "", 0x50000000, 16, 78, 460, 26, hwnd, None, h_inst, None)
+            h_hint = mk(0, "STATIC", "", 0x50000000, 16, 104, 460, 22, hwnd, None, h_inst, None)
+            CTRL_TEXT[1] = "ПОДКЛЮЧИТЬ"
+            h_connect = mk(0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                           16, 134, 460, 46, hwnd, 1, h_inst, None)
+            h_list = mk(0, "LISTBOX", "", WS_CHILD | WS_VSCROLL | WS_BORDER | LBS_NOINTEGRALHEIGHT,
+                        16, 192, 460, 150, hwnd, 2, h_inst, None)
+            CTRL_TEXT[20] = "Обновить список"
+            h_refresh = mk(0, "BUTTON", "", WS_CHILD | BS_OWNERDRAW,
+                           16, 348, 150, 28, hwnd, 20, h_inst, None)
+            h_settings = mk(0, "STATIC", "", 0x50000000, 16, 192, 460, 180, hwnd, None, h_inst, None)
+            h_account = mk(0, "STATIC", "", 0x50000000, 16, 192, 460, 180, hwnd, None, h_inst, None)
+            ctypes.windll.user32.SetWindowTextW(ctypes.c_void_p(h_settings),
+                "Режим: автоматически\r\n"
+                "· Запуск от администратора -> TUN (весь трафик через туннель, sing-box + wintun)\r\n"
+                "· Без прав администратора -> прокси SOCKS5/HTTP 127.0.0.1:10808/10809 (xray)\r\n\r\n"
+                "Источники: vpn.llazyrin.ru/sub, llazyrin.online API, GitHub-подписки, встроенные узлы\r\n"
+                "Кэш: sub_cache.txt рядом с exe\r\nЛог: llazyrinVPN.log\r\n"
+                "Ядра: sing-box.exe и xray.exe скачиваются при первом запуске")
+            ctypes.windll.user32.SetWindowTextW(ctypes.c_void_p(h_account),
+                "Аккаунт не используется.\r\n\r\n"
+                "Версия интерфейса соответствует llazyrinVPN " + VER + ".\r\n"
+                "Регистрация, промокоды и лимит устройств живут на сервере llazyrin.online\r\n"
+                "и в клиенте не реализованы.")
+            ctypes.windll.user32.SetTimer(ctypes.c_void_p(hwnd), 1, 700, None)
+            set_tab(0)
+            return 0
+        if msg == WM_COMMAND:
+            cid = wp & 0xFFFF
+            if cid == 1:
+                if STATUS[0].startswith("ПОДКЛЮЧЕНО"):
+                    cleanup()
+                    STATUS[:] = ["Отключено", "Прокси снят, ядро остановлено"]
+                else:
+                    threading.Thread(target=connect_worker, daemon=True).start()
+                ctypes.windll.user32.InvalidateRect(ctypes.c_void_p(hwnd), None, True)
+            elif cid in (10, 11, 12, 13):
+                set_tab(cid - 10)
+                ctypes.windll.user32.InvalidateRect(ctypes.c_void_p(hwnd), None, True)
+            elif cid == 20:
+                threading.Thread(target=lambda: (fetch_all(), refresh_list()), daemon=True).start()
+            return 0
+        if msg == WM_DRAWITEM:
+            return paint_button(lp)
+        if msg == WM_CTLCOLORSTATIC:
+            ctypes.windll.gdi32.SetTextColor(ctypes.c_void_p(wp), C_TEXT)
+            ctypes.windll.gdi32.SetBkColor(ctypes.c_void_p(wp), C_BG)
+            return h_brush_bg
+        if msg == WM_CTLCOLORLISTBOX:
+            ctypes.windll.gdi32.SetTextColor(ctypes.c_void_p(wp), C_TEXT)
+            ctypes.windll.gdi32.SetBkColor(ctypes.c_void_p(wp), C_CARD)
+            return ctypes.windll.gdi32.CreateSolidBrush(C_CARD)
+        if msg == WM_ERASEBKGND:
+            rc = RECT()
+            ctypes.windll.user32.GetClientRect(ctypes.c_void_p(hwnd), ctypes.byref(rc))
+            draw_bg(wp, rc)
+            return 1
+        if msg == WM_TIMER:
+            txt = STATUS[0] + ("\r\n" + STATUS[1] if STATUS[1] else "")
+            if h_status:
+                ctypes.windll.user32.SetWindowTextW(ctypes.c_void_p(h_status), txt)
+            return 0
+        if msg == WM_CLOSE:
+            ctypes.windll.user32.DestroyWindow(ctypes.c_void_p(hwnd))
             return 0
         if msg == WM_DESTROY:
-            set_status("Отключение...")
             cleanup()
             ctypes.windll.user32.PostQuitMessage(0)
             return 0
-        if msg == WM_COMMAND:
-            if wparam == 1:
-                threading.Thread(target=connect_worker, daemon=True).start()
-            elif wparam == 2:
-                set_status("Узлов в пуле: {}".format(len(SERVERS)))
-            elif wparam == 3:
-                set_status("Прокси {} - кэш sub_cache.txt - лог llazyrinVPN.log".format(PROXY))
-            return 0
-        if msg == WM_TIMER:
-            return 0
-        return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+        return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wp, lp)
     except Exception:
         log(traceback.format_exc())
-        return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+        return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wp, lp)
 
 
 def gui_main():
-    global h_wnd, _wndproc, h_inst
+    global h_wnd, _wndproc, h_inst, h_brush_bg, h_font, h_font_big
     h_inst = ctypes.windll.kernel32.GetModuleHandleW(None)
-    class_name = "llazyrinVPNWin"
+    h_brush_bg = ctypes.windll.gdi32.CreateSolidBrush(C_BG)
+    h_font = ctypes.windll.gdi32.CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, "Segoe UI")
+    h_font_big = ctypes.windll.gdi32.CreateFontW(-19, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 0, 0, "Segoe UI")
+    name = "llazyrinVPNWnd"
     _wndproc = WNDPROC(WndProc)
     wc = WNDCLASSW()
     wc.lpfnWndProc = ctypes.cast(_wndproc, ctypes.c_void_p).value
     wc.hInstance = ctypes.c_void_p(h_inst)
     wc.hCursor = ctypes.windll.user32.LoadCursorW(None, 32512)
-    wc.hbrBackground = ctypes.c_void_p(ctypes.windll.gdi32.GetStockObject(COLOR_BTNFACE))
-    wc.lpszClassName = class_name
+    wc.hbrBackground = ctypes.c_void_p(h_brush_bg)
+    wc.lpszClassName = name
     if not ctypes.windll.user32.RegisterClassW(ctypes.byref(wc)):
-        log("RegisterClassW err={}".format(ctypes.windll.kernel32.GetLastError()))
-    h_wnd = ctypes.windll.user32.CreateWindowExW(0, class_name, "llazyrinVPN 3.1.6",
-        0x00CF0000, 140, 90, 480, 180, None, None, ctypes.c_void_p(h_inst), None)
+        log("RegisterClassW err=%d" % ctypes.windll.kernel32.GetLastError())
+    h_wnd = ctypes.windll.user32.CreateWindowExW(0, name, APP + " " + VER,
+                                                 0x00CF0000, 160, 100, 500, 430,
+                                                 None, None, ctypes.c_void_p(h_inst), None)
     if not h_wnd:
-        raise RuntimeError("CreateWindowExW failed err={}".format(ctypes.windll.kernel32.GetLastError()))
+        raise RuntimeError("CreateWindowExW failed err=%d" % ctypes.windll.kernel32.GetLastError())
     ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_wnd), 1)
     ctypes.windll.user32.UpdateWindow(ctypes.c_void_p(h_wnd))
-    msg = MSG()
-    while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-        ctypes.windll.user32.TranslateMessage(ctypes.byref(msg))
-        ctypes.windll.user32.DispatchMessageW(ctypes.byref(msg))
+    m = MSG()
+    while ctypes.windll.user32.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
+        ctypes.windll.user32.TranslateMessage(ctypes.byref(m))
+        ctypes.windll.user32.DispatchMessageW(ctypes.byref(m))
 
 
 def main():
-    log("=== start ===")
+    log("=== start %s %s admin=%s ===" % (APP, VER, is_admin()))
+    protos()
     try:
         gui_main()
     except Exception:
         tb = traceback.format_exc()
         log(tb)
         try:
-            ctypes.windll.user32.MessageBoxW(None, tb[-1200:], "llazyrinVPN - ошибка", 0x10)
+            ctypes.windll.user32.MessageBoxW(None, tb[-1200:], APP + " - ошибка", 0x10)
         except Exception:
             pass
     finally:
