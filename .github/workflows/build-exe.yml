@@ -13,12 +13,46 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
+      # Ядра кладём внутрь exe: при первом запуске ничего не скачивается
+      - name: Fetch cores (sing-box, xray, wintun)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path core | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri 'https://github.com/SagerNet/sing-box/releases/download/v1.9.7/sing-box-1.9.7-windows-amd64.zip' -OutFile singbox.zip
+          Expand-Archive singbox.zip -DestinationPath sb -Force
+          $sb = Get-ChildItem -Recurse -Filter sing-box.exe sb | Select-Object -First 1
+          Copy-Item $sb.FullName core/sing-box.exe -Force
+          Invoke-WebRequest -Uri 'https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip' -OutFile xray.zip
+          Expand-Archive xray.zip -DestinationPath xr -Force
+          $xr = Get-ChildItem -Recurse -Filter xray.exe xr | Select-Object -First 1
+          Copy-Item $xr.FullName core/xray.exe -Force
+          Invoke-WebRequest -Uri 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile wintun.zip
+          Expand-Archive wintun.zip -DestinationPath wt -Force
+          $dt = Get-ChildItem -Recurse -Filter wintun.dll wt | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1
+          Copy-Item $dt.FullName core/wintun.dll -Force
+          Get-ChildItem core | Select-Object Name, Length
+
       - run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pyinstaller
-      - run: python -m PyInstaller --onefile --windowed --uac-admin --name llazyrinVPN client/main.py
+
+      - name: Build onefile exe with bundled cores
+        run: python -m PyInstaller --onefile --windowed --uac-admin --name llazyrinVPN --add-binary "core/sing-box.exe;." --add-binary "core/xray.exe;." --add-binary "core/wintun.dll;." client/main.py
+
+      - name: Hash
+        shell: pwsh
+        run: |
+          $h = Get-FileHash dist/llazyrinVPN.exe -Algorithm SHA256
+          "$($h.Hash.ToLower())" | Out-File dist/sha256.txt -Encoding ascii
+          Get-Item dist/llazyrinVPN.exe | Select-Object Length
+          Get-Content dist/sha256.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: llazyrinVPN_exe
-          path: dist/llazyrinVPN.exe
+          path: |
+            dist/llazyrinVPN.exe
+            dist/sha256.txt

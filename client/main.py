@@ -17,9 +17,18 @@ APP = "llazyrinVPN"
 VER = "3.1.6"
 
 EXE_DIR = os.path.dirname(os.path.abspath(sys.argv[0]))
-SINGBOX_EXE = os.path.join(EXE_DIR, "sing-box.exe")
-WINTUN_DLL = os.path.join(EXE_DIR, "wintun.dll")
-XRAY_EXE = os.path.join(EXE_DIR, "xray.exe")
+BUNDLE_DIR = getattr(sys, "_MEIPASS", EXE_DIR)
+
+
+def _core(name):
+    # файл рядом с exe важнее (его можно заменить), иначе ядро из onefile-бандла
+    local = os.path.join(EXE_DIR, name)
+    return local if os.path.exists(local) else os.path.join(BUNDLE_DIR, name)
+
+
+SINGBOX_EXE = _core("sing-box.exe")
+WINTUN_DLL = _core("wintun.dll")
+XRAY_EXE = _core("xray.exe")
 TUN_CFG = os.path.join(EXE_DIR, "tun.json")
 PROXY_CFG = os.path.join(EXE_DIR, "proxy.json")
 SUB_CACHE = os.path.join(EXE_DIR, "sub_cache.txt")
@@ -60,6 +69,30 @@ SERVERS = {}
 PROCS = []
 STATUS = ["Готов", "Нажмите ПОДКЛЮЧИТЬ"]
 MODE = ["tun"]
+FORCE_PROXY = [False]
+PREFER = [""]          # raw последнего удачного узла
+JOBS = {}              # имя задачи -> [поток, hwnd-цель]
+
+
+def bg(fn, hwnd=None):
+    t = threading.Thread(target=fn, daemon=True)
+    t.start()
+    if hwnd:
+        JOBS[id(t)] = [t, hwnd]
+    return t
+
+
+def alert(text, title=None):
+    # авто-закрытие пакетного окна: показываем там код или в MessageBox, а не молчим
+    msg = str(text)[-1500:]
+    try:
+        log(msg)
+    except Exception:
+        pass
+    try:
+        ctypes.windll.user32.MessageBoxW(None, msg, title or (APP + " " + VER), 0x10)
+    except Exception:
+        pass
 
 
 def log(msg):
@@ -191,10 +224,19 @@ def ping(host, port, t=1.5):
         s.close()
 
 
-def best_server():
+def ping_all():
+    for s in list(SERVERS.values()):
+        s["lat"] = ping(s["host"], s["port"])
+
+
+def best_server(preferred=None):
     best = None
     best_lat = 99999
-    for s in list(SERVERS.values()):
+    items = list(SERVERS.values())
+    if preferred:
+        # узел, поднявшийся в прошлый раз, ставим первым — свежие подписки часто битые
+        items.sort(key=lambda x: 0 if x["raw"] == preferred else 1)
+    for s in items:
         lat = ping(s["host"], s["port"])
         s["lat"] = lat
         if 0 <= lat < best_lat:
@@ -231,6 +273,8 @@ def extract(zip_path, suffix, out_path):
 
 
 def ensure_singbox():
+    if os.path.exists(SINGBOX_EXE) and os.path.exists(WINTUN_DLL):
+        return True
     ok = True
     if not os.path.exists(SINGBOX_EXE):
         url = "https://github.com/SagerNet/sing-box/releases/download/v1.9.7/sing-box-1.9.7-windows-amd64.zip"
@@ -361,6 +405,22 @@ def set_proxy(enable):
         pass
 
 
+def elevate():
+    import runpy
+    script = globals().get("__file__", "")
+    if os.path.basename(os.path.dirname(script)).lower() == "client" and script.endswith(".py"):
+        args = " ".join(['"%s"' % sys.executable, '"%s"' % script] + sys.argv[1:])
+    else:
+        args = " ".join(['"%s"' % sys.executable, '"%s"' % sys.executable] + sys.argv[1:])
+    rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, EXE_DIR, 1)
+    if rc <= 32:
+        alert("Не удалось запросить права администратора (код %d).\n"
+              "TUN-режим требует прав администратора.\n"
+              "Без них работает только прокси-режим." % rc, APP + " - нужны права администратора")
+        return False
+    return True
+
+
 def is_admin():
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
@@ -381,19 +441,22 @@ def cleanup():
 def connect_worker():
     try:
         if not SERVERS:
-            STATUS[:] = ["Загрузка подписок...", "21 источник"]
             load_cache()
-            fetch_all()
+            if not SERVERS:
+                STATUS[:] = ["Загрузка подписок...", "21 источник"]
+                fetch_all()
+            bg(lambda: (ping_all(), refresh_list()))
         if not SERVERS:
             STATUS[:] = ["Нет узлов", "Проверьте интернет"]
             return
         STATUS[:] = ["Пингую узлы...", "Всего: %d" % len(SERVERS)]
-        best = best_server()
+        best = best_server(PREFER[0])
         if not best:
             STATUS[:] = ["Узлы недоступны", "Проверьте интернет"]
             return
+        PREFER[0] = best["raw"]
         STATUS[:] = ["Выбран: %s" % best["name"], "%s:%d · %d ms" % (best["host"], best["port"], best.get("lat", -1))]
-        if is_admin() and ensure_singbox():
+        if is_admin() and not FORCE_PROXY[0] and ensure_singbox():
             write_tun_config(best)
             STATUS[:] = ["Запуск TUN...", "sing-box · %s" % best["name"]]
             p = subprocess.Popen([SINGBOX_EXE, "run", "-c", TUN_CFG], cwd=EXE_DIR,
@@ -414,6 +477,7 @@ def connect_worker():
         time.sleep(2)
         if PROCS and PROCS[0].poll() is not None:
             STATUS[:] = ["Не удалось запустить ядро", "См. llazyrinVPN.log"]
+            cleanup()
             return
         if MODE[0] == "tun":
             STATUS[:] = ["ПОДКЛЮЧЕНО (TUN)", "%s · весь трафик" % best["name"]]
@@ -608,14 +672,21 @@ def paint_button(lp):
     return 1
 
 
+LIST_RAW = []
+
+
 def refresh_list():
+    global LIST_RAW
     if not h_list:
         return
     ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0143, 0, None)  # LB_RESETCONTENT
+    LIST_RAW = []
     for s in list(SERVERS.values())[:200]:
         lat = s.get("lat", -1)
-        label = "%s  |  %s:%d  |  %s" % (s["name"], s["host"], s["port"],
-                                         ("%d ms" % lat) if lat >= 0 else "-")
+        mark = "* " if s["raw"] == PREFER[0] else "  "
+        label = "%s%s  |  %s:%d  |  %s" % (mark, s["name"], s["host"], s["port"],
+                                           ("%d ms" % lat) if lat >= 0 else "-")
+        LIST_RAW.append(s["raw"])
         ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0180, 0, ctypes.c_wchar_p(label))  # LB_ADDSTRING
 
 
@@ -747,17 +818,19 @@ def gui_main():
 
 
 def main():
-    log("=== start %s %s admin=%s ===" % (APP, VER, is_admin()))
+    log("=== start %s %s admin=%s bundle=%s ===" % (APP, VER, is_admin(), BUNDLE_DIR))
+    opt = sys.argv[1:2]
+    if opt and opt[0] == "--proxymode":
+        MODE[0] = "proxy"
+        FORCE_PROXY[0] = True
+    if not is_admin() and not FORCE_PROXY[0]:
+        elevate()
+
     protos()
     try:
         gui_main()
     except Exception:
-        tb = traceback.format_exc()
-        log(tb)
-        try:
-            ctypes.windll.user32.MessageBoxW(None, tb[-1200:], APP + " - ошибка", 0x10)
-        except Exception:
-            pass
+        alert("Окно не создалось.\n\n" + traceback.format_exc())
     finally:
         cleanup()
 
