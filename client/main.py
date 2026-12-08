@@ -167,6 +167,9 @@ def parse_vless(line):
         return None
 
 
+MAX_POOL = 120
+
+
 def seed_pool():
     # официальные узлы всегда доступны, даже без интернета для подписок
     for seed in BUILTIN_SEEDS:
@@ -184,12 +187,22 @@ def feed(text):
             d = b64(text)
             if "vless://" in d:
                 text = d
-    for line in re.split(r"[\r\n ]+", text):
-        line = line.strip()
-        if line.startswith("vless://"):
-            s = parse_vless(line)
-            if s and s["raw"] not in SERVERS:
+    try:
+        for line in re.split(r"[\r\n ]+", text):
+            line = line.strip()
+            if line.startswith("vless://"):
+                s = parse_vless(line)
+                if not s or s["raw"] in SERVERS:
+                    continue
+                # дедуп по хосту:порту — отсекаем дубли из подписок и кэша
+                if any(x["host"] == s["host"] and x["port"] == s["port"]
+                       for x in SERVERS.values()):
+                    continue
                 SERVERS[s["raw"]] = s
+                if len(SERVERS) >= MAX_POOL:
+                    raise StopIteration
+    except StopIteration:
+        pass
 
 
 def load_cache():
@@ -211,7 +224,7 @@ def save_cache():
 
 def fetch_all():
     for url in SOURCES:
-        if len(SERVERS) >= 40:
+        if len(SERVERS) >= MAX_POOL:
             break
         feed(http_get(url))
     if not SERVERS:
@@ -236,30 +249,18 @@ def ping(host, port, t=1.5):
 
 
 def ping_all():
-    pool = list(SERVERS.values())
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=20) as ex:
-        lats = list(ex.map(lambda s: ping(s["host"], s["port"], t=1.5), pool))
-    for s, l in zip(pool, lats):
-        s["lat"] = l
-    SERVERS_ORDER[:] = sorted(pool, key=lambda s: (0 if s.get("lat", -1) >= 0 else 1,
-                                                    s.get("lat", 99999)))
+    pool = list(SERVERS.values())
+    if len(pool) > 120:
+        pool = pool[:120]
+    with ThreadPoolExecutor(max_workers=30) as ex:
+        lats = list(ex.map(lambda st: ping(st["host"], st["port"], t=1.4), pool))
+    for st, l in zip(pool, lats):
+        st["lat"] = l
+    SERVERS_ORDER[:] = sorted(pool, key=lambda st: (0 if st.get("lat", -1) >= 0 else 1,
+                                                    st.get("lat", 99999)))
+    return SERVERS_ORDER
 
-
-def best_server(preferred=None):
-    best = None
-    best_lat = 99999
-    items = list(SERVERS.values())
-    if preferred:
-        # узел, поднявшийся в прошлый раз, ставим первым — свежие подписки часто битые
-        items.sort(key=lambda x: 0 if x["raw"] == preferred else 1)
-    for s in items:
-        lat = ping(s["host"], s["port"])
-        s["lat"] = lat
-        if 0 <= lat < best_lat:
-            best_lat = lat
-            best = s
-    return best
 
 
 def download(url, dest):
@@ -445,15 +446,6 @@ def cleanup():
             pass
 
 
-def pick_server():
-    # сперва предпочтительный/последний успешный, затем живой seed, затем первый живой
-    if SERVERS_ORDER:
-        return SERVERS_ORDER[0]
-    for s in SERVERS.values():
-        if s.get("lat", -1) >= 0:
-            return s
-    return SERVERS.get(list(SERVERS.keys())[0]) if SERVERS else None
-
 
 def connect_worker():
     try:
@@ -466,11 +458,21 @@ def connect_worker():
         if not SERVERS:
             STATUS[:] = ["Нет узлов", "Проверьте интернет"]
             return
-        STATUS[:] = ["Проверяю серверы...", "Всего: %d" % len(SERVERS)]
-        ping_all()
-        best = pick_server()
+        # быстро: пинг только выбранного узла, потом живых из кэша, не весь пул
+        best = None
+        if PREFER[0] in SERVERS:
+            cand = SERVERS[PREFER[0]]
+            cand["lat"] = ping(cand["host"], cand["port"])
+            if cand["lat"] >= 0:
+                best = cand
         if not best:
-            best = best_server(PREFER[0])
+            lats = ping_all()
+            best = SERVERS_ORDER[0] if (SERVERS_ORDER and
+                                        SERVERS_ORDER[0].get("lat", -1) >= 0) else None
+        if not best:
+            # даже мёртвые фоллбэки не должны вешать — попробуем первый в пуле
+            first = list(SERVERS.values())[:1]
+            best = first[0] if first else None
         if not best:
             STATUS[:] = ["Узлы недоступны", "Проверьте интернет"]
             return
@@ -540,6 +542,7 @@ WS_VISIBLE = 0x10000000
 WS_VSCROLL = 0x00200000
 WS_BORDER = 0x00800000
 LBS_NOINTEGRALHEIGHT = 0x00000100
+LBS_NOTIFY = 0x00000001
 
 
 def rgb(r, g, b):
@@ -601,6 +604,7 @@ h_list = None
 h_refresh = None
 h_settings = None
 h_account = None
+h_sel = None
 h_tab = [None, None, None, None]
 h_brush_bg = None
 h_font = None
@@ -715,19 +719,87 @@ def paint_button(lp):
 LIST_RAW = []
 
 
+# флаг-эмодзи -> название страны (частые)
+FLAG2COUNTRY = {
+    "🇩🇪": "Германия", "🇵🇱": "Польша",
+    "🇸🇪": "Швеция", "🇺🇸": "США",
+    "🇬🇧": "Великобритания", "🇫🇷": "Франция",
+    "🇦🇷": "Аргентина", "🇦🇺": "Австралия",
+    "🇧🇦": "Бельгия", "🇧🇷": "Бразилия",
+    "🇨🇦": "Канада", "🇨🇳": "Китай",
+    "🇪🇦": "Испания", "🇪🇸": "Эстония",
+    "🇮🇹": "Италия", "🇯🇵": "Япония",
+    "🇰🇷": "Корея", "🇱🇹": "Латвия",
+    "🇱🇺": "Литва", "🇲🇩": "Чехия",
+    "🇳🇱": "Нидерланды", "🇷🇺": "Россия",
+    "🇹🇷": "Турция", "🇰🇪": "Грузия",
+    "🇸🇰": "Швейцария", "🇨🇭": "Гонконг",
+    "🇰🇳": "Казахстан",
+}
+
+
+def flag_of(name):
+    name = name or ""
+    for i in range(len(name) - 1):
+        if 0x1F1E6 <= ord(name[i]) <= 0x1F1FF and 0x1F1E6 <= ord(name[i + 1]) <= 0x1F1FF:
+            return name[i:i + 2]
+    return ""
+
+
+COUNTRY_FLAG = {
+    "Германия": "🇩🇪", "Польша": "🇵🇱",
+    "Швеция": "🇸🇪", "США": "🇺🇸",
+    "Великобритания": "🇬🇧", "Франция": "🇫🇷",
+    "Турция": "🇹🇷", "Россия": "🇷🇺",
+    "Нидерланды": "🇳🇱", "Италия": "🇮🇹",
+    "Испания": "🇪🇦", "Казахстан": "🇰🇳",
+    "Грузия": "🇰🇪",
+}
+NAME_COUNTRY = {v: k for k, v in COUNTRY_FLAG.items()}
+
+
+def country_of(s):
+    name = s.get("name", "") or ""
+    c = FLAG2COUNTRY.get(flag_of(name))
+    if c:
+        return c
+    # по тексту имени: Germany/Poland/Stockholm/... и кириллица
+    text = re.sub(r"[^A-Za-zА-Яа-я]+", " ", name).lower().strip()
+    for kw, ctry in (
+            ("germany", "Германия"), ("deutsch", "Германия"),
+            ("poland", "Польша"), ("polska", "Польша"),
+            ("stockholm", "Швеция"), ("sweden", "Швеция"), ("sverige", "Швеция"),
+            ("usa", "США"), ("united states", "США"), ("america", "США"),
+            ("turkey", "Турция"), ("turk", "Турция"),
+            ("russia", "Россия"), ("moscow", "Россия"), ("москва", "Россия"),
+            ("netherlands", "Нидерланды"), ("holland", "Нидерланды"),
+            ("italy", "Италия"), ("spain", "Испания"), ("kazakh", "Казахстан"),
+            ("georgia", "Грузия"), ("uk", "Великобритания"), ("london", "Великобритания"),
+            ("france", "Франция"), ("paris", "Франция")):
+        if kw in text:
+            return ctry
+    return ""
+
+
+JUNK = ("oneclickvpnkeys", "Outline_Vpn", "V2rayng", "v2rayNG",
+        "Daily_Configs", "NamiraConfigs", "NarniaConfigs", "Telegram")
+
+
 def form_name(s):
     name = s.get("name", "") or s["host"]
-    flag = ""
-    for c in name:
-        if 0x1F300 <= ord(c) <= 0x1FAFF or 0x2600 <= ord(c) <= 0x26FF or 0x2700 <= ord(c) <= 0x27BF:
-            flag += c
-        else:
-            break
-    rest = name[len(flag):].translate({1060: 70, 1040: 65, 1054: 79, 1057: 83, 1058: 84,
-                                       1056: 80, 1057: 67}).strip()
+    flag = flag_of(name)
+    clean = re.sub(r"[🌀-🫿☀-➿]+", "", name)
+    for j in JUNK:
+        clean = clean.replace(j, "")
+    clean = re.sub(r"[\W_]+", " ", clean).strip()
+    if not clean:
+        clean = re.sub(r"@", " ", name).strip() or s["host"]
+    label = clean[:24] or "сервер"
     if flag:
-        return "%s %s" % (flag, rest if rest else "сервер")
-    return name
+        return "%s  %s" % (flag, label)
+    ctry = country_of(s)
+    fl = COUNTRY_FLAG.get(ctry)
+    return ("%s  %s" % (fl, label)) if fl else label
 
 
 def refresh_list():
@@ -736,12 +808,18 @@ def refresh_list():
         return
     ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0143, 0, None)  # LB_RESETCONTENT
     LIST_RAW = []
-    order = SERVERS_ORDER or list(SERVERS.values())
-    for s in order[:50]:
+    alive = [s for s in SERVERS.values() if s.get("lat", -1) >= 0]
+    # сортировка: свои seed и страны по алфавиту, живые сверху
+    alive.sort(key=lambda s: (0 if s.get("raw") in BUILTIN_SEEDS else 1,
+                              country_of(s), s.get("lat", 99999)))
+    pool = alive or list(SERVERS.values())
+    for s in pool[:120]:
         lat = s.get("lat", -1)
         mark = "*" if s["raw"] == PREFER[0] else " "
         ms = ("%d мс" % lat) if lat >= 0 else "-"
-        label = "%s %s | %s:%d | %s" % (mark, form_name(s), s["host"], s["port"], ms)
+        ctry = country_of(s)
+        head = "%s %s" % (ctry, form_name(s)) if ctry else form_name(s)
+        label = "%s %s | %s:%d | %s" % (mark, head, s["host"], s["port"], ms)
         LIST_RAW.append(s["raw"])
         ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0180, 0, ctypes.c_wchar_p(label))  # LB_ADDSTRING
 
@@ -751,6 +829,10 @@ def set_tab(i):
     show_list = (i == 1)
     ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_list), 5 if show_list else 0)
     ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_refresh), 5 if show_list else 0)
+    if show_list and h_sel:
+        ctypes.windll.user32.SetWindowTextW(
+            ctypes.c_void_p(h_sel),
+            "Клик по серверу — выбрать. Работают: * . Сортировка по стране и пингу.")
     ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_settings), 5 if i == 2 else 0)
     ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_account), 5 if i == 3 else 0)
     ctypes.windll.user32.ShowWindow(ctypes.c_void_p(h_hint), 5 if i == 0 else 0)
@@ -759,7 +841,7 @@ def set_tab(i):
 
 
 def WndProc(hwnd, msg, wp, lp):
-    global h_status, h_hint, h_connect, h_list, h_refresh, h_settings, h_account
+    global h_status, h_hint, h_connect, h_list, h_refresh, h_settings, h_account, h_sel
     try:
         if msg == WM_CREATE:
             mk = ctypes.windll.user32.CreateWindowExW
@@ -774,11 +856,13 @@ def WndProc(hwnd, msg, wp, lp):
             CTRL_TEXT[1] = "ПОДКЛЮЧИТЬ"
             h_connect = mk(0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                            20, 136, 580, 54, hwnd, 1, h_inst, None)
-            h_list = mk(0, "LISTBOX", "", WS_CHILD | WS_VSCROLL | WS_BORDER | LBS_NOINTEGRALHEIGHT,
+            h_list = mk(0, "LISTBOX", "", WS_CHILD | WS_VSCROLL | WS_BORDER |
+                        LBS_NOINTEGRALHEIGHT | LBS_NOTIFY,
                         20, 200, 580, 240, hwnd, 2, h_inst, None)
             CTRL_TEXT[20] = "Обновить список"
             h_refresh = mk(0, "BUTTON", "", WS_CHILD | BS_OWNERDRAW,
-                           20, 448, 200, 32, hwnd, 20, h_inst, None)
+                           420, 448, 180, 32, hwnd, 20, h_inst, None)
+            h_sel = mk(0, "STATIC", "", 0x50000000, 20, 178, 580, 18, hwnd, None, h_inst, None)
             h_settings = mk(0, "STATIC", "", 0x50000000, 20, 200, 580, 280, hwnd, None, h_inst, None)
             h_account = mk(0, "STATIC", "", 0x50000000, 20, 200, 580, 280, hwnd, None, h_inst, None)
             ctypes.windll.user32.SetWindowTextW(ctypes.c_void_p(h_settings),
@@ -817,7 +901,8 @@ def WndProc(hwnd, msg, wp, lp):
                     srv = SERVERS.get(raw)
                     if srv:
                         PREFER[0] = raw
-                        STATUS[:] = ["Выбран: %s" % srv["name"], "%s:%d" % (srv["host"], srv["port"])]
+                        STATUS[:] = ["Выбран: %s" % srv["name"], "%s:%d · мес." % (srv["host"], srv["port"])]
+                        ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0187, idx, None)  # LB_SETCURSEL
                         refresh_list()
                         ctypes.windll.user32.InvalidateRect(ctypes.c_void_p(hwnd), None, True)
             return 0
