@@ -264,6 +264,35 @@ def set_system_proxy(enable):
 import ctypes.wintypes as wintypes
 import traceback
 
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", ctypes.c_uint),
+        ("lpfnWndProc", ctypes.c_void_p),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", ctypes.c_void_p),
+        ("hIcon", ctypes.c_void_p),
+        ("hCursor", ctypes.c_void_p),
+        ("hbrBackground", ctypes.c_void_p),
+        ("lpszMenuName", ctypes.c_wchar_p),
+        ("lpszClassName", ctypes.c_wchar_p),
+    ]
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class MSG(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", ctypes.c_void_p),
+        ("message", ctypes.c_uint),
+        ("wParam", ctypes.c_size_t),
+        ("lParam", ctypes.c_ssize_t),
+        ("time", ctypes.c_uint),
+        ("pt", POINT),
+    ]
+
 WM_CREATE = 0x0001
 WM_DESTROY = 0x0002
 WM_COMMAND = 0x0111
@@ -386,11 +415,11 @@ def gui_main():
     h_inst = k32.GetModuleHandleW(None)
     class_name = "llazyrinVPNWin"
     _wndproc = WNDPROC(WndProc)
-    wc = wintypes.WNDCLASSW()
+    wc = WNDCLASSW()
     wc.lpfnWndProc = _wndproc
     wc.hInstance = ctypes.c_void_p(h_inst)
     wc.hCursor = ctypes.windll.user32.LoadCursorW(None, 32512)
-    wc.hbrBackground = wintypes.HBRUSH(ctypes.c_void_p(ctypes.windll.gdi32.GetStockObject(COLOR_BTNFACE)))
+    wc.hbrBackground = ctypes.c_void_p(ctypes.windll.gdi32.GetStockObject(COLOR_BTNFACE))
     wc.lpszClassName = class_name
     if not ctypes.windll.user32.RegisterClassW(ctypes.byref(wc)):
         log("RegisterClassW err={}".format(ctypes.windll.kernel32.GetLastError()))
@@ -400,7 +429,7 @@ def gui_main():
         raise RuntimeError("CreateWindowExW failed err={}".format(ctypes.windll.kernel32.GetLastError()))
     ctypes.windll.user32.ShowWindow(h_wnd, 1)
     ctypes.windll.user32.UpdateWindow(h_wnd)
-    msg = wintypes.MSG()
+    msg = MSG()
     while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         ctypes.windll.user32.TranslateMessage(ctypes.byref(msg))
         ctypes.windll.user32.DispatchMessageW(ctypes.byref(msg))
