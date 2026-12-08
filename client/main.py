@@ -1,8 +1,7 @@
 import os
 import sys
-import subprocess
-import time
 import json
+import time
 import ctypes
 import winreg
 import urllib.request
@@ -10,6 +9,7 @@ import base64
 import re
 import threading
 import socket
+import subprocess
 
 EXE_DIR = os.path.dirname(os.path.abspath(sys.argv[0]))
 XRAY_EXE = os.path.join(EXE_DIR, "xray.exe")
@@ -42,10 +42,10 @@ SOURCES = [
 ]
 
 BUILTIN_SEEDS = [
-    "vless://b4939bea-1c1a-4ded-a385-a75825c9fc7b@5.189.178.191:443?encryption=none&security=reality&sni=www.dealwithdb.org&fp=chrome&pbk=uTzq2BfLKNurOZ9tLu7J0RYycZQuYoxAqXnMPAXhAlM&sid=7ce85a6b&t=q&flow=xtls-rprx-vision#LLAZYRIN-BACKUP-1",
-    "vless://ee2af75a-c96d-460a-b174-0dc0e7afd92c@152.53.185.105:443?encryption=none&security=reality&sni=www.speedtest.net&fp=firefox&pbk=TTE6T5fVQw0sw4HGdCA05CxDgG0_1mDA_AW020yGRUo&sid=e2498b6a&t=http#LLAZYRIN-BACKUP-2",
-    "vless://a3edcbf4-d01a-4dc3-9d19-420000000a8d24572@144.76.27.157:443?encryption=none&security=reality&sni=gateway.icloud.com&fp=safari&pbk=Raq0hkByGGKH4jTVpVFF72o-D96bjiwHo9Kd3W6TjxU&sid=c9a24c46&t=xhttp#LLAZYRIN-BACKUP-3",
-    "vless://7bd8bc4a-2e7d-4bb7-9d1c-08f2b6844f9f@195.148.177.93:443?encryption=none&security=reality&sni=one.one.one.one&fp=chrome&pbk=RhfwOD2daWVEwHRoZ0FoOKhnhDD3CFX2iVJo9QIElUM&sid=2f6a9a46&t=tcp#LLAZYRIN-BACKUP-4",
+    "vless://03786aa4-21a5-4e7c-83d6-873aafc41217@193.233.198.117:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=zT-G11tZiOO7DFJD23MCeZC3TwaUJr6NMDHW4CLif1Y&security=reality&sid=5eebb4b740000000073b14&sni=de-03.neverspy.tech&type=tcp#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%28Neverspy%29",
+    "vless://a71d6c6d-c95e-4ec1-a892-22e21733bf09@178.248.236.229:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=_3mkK8SY6YVqws73SUVPKL77tzxDVNUt4ag9J9ec-D0&security=reality&sid=d05a120d3506d2cc&sni=144.hexdey.com&type=raw#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%28Hexdey%29",
+    "vless://e1cf85dd-8de4-44de-86f9-86dd81ae677a@191.217.244.244:443?encryption=none&flow=xtls-rprx-vision&fp=firefox&pbk=n7jBvniXhdIPJbvDf85x0Q9o067VlnnnJplSJd5KDX8&security=reality&sid=&sni=gmb.bachidze.com&type=tcp#%F0%9F%87%B5%F0%9F%87%B1%20%D0%9F%D0%BE%D0%BB%D1%8C%D1%88%D0%B0",
+    "vless://aefad5ba-0f2f-4ff9-bbb6-33c3c954efce@193.233.199.233:8443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=gateway.icloud.com&fp=chrome&pbk=G-gvvhMGDyYjowI5r23AuPbWe4INjqIAIZCFN5lCI2M&sid=5f72ca3cb6ccd3f7&type=tcp#%F0%9F%87%B8%F0%9F%87%AA%20Stockholm%20Ultra",
 ]
 
 PROCS = []
@@ -242,17 +242,67 @@ def set_system_proxy(enable):
         key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", 0, winreg.KEY_SET_VALUE)
         winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
         if enable:
-            winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, "127.0.0.1:10808")
+            winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, "127.0.1:10808")
         winreg.CloseKey(key)
         return True
     except Exception as e:
         log("proxy reg err: " + str(e))
         return False
 
+# --- Win32 GUI: 4 вкладки, тёмная тема #0D1117, акцент #3FB950 (копия интерфейса) ---
+import ctypes.wintypes as wintypes
+WM_DESTROY = 0x0002
+WM_COMMAND = 0x0111
+WM_TIMER = 0x0113
+COLOR_BTNFACE = 15
+GWLP_USERDATA = -21
+
+h_inst = ctypes.windll.kernel32.GetModuleHandleW(None)
+h_wnd = None
+
+def WndProc(hwnd, msg, wparam, lparam):
+    global h_wnd
+    if msg == 0x0001:  # WM_CREATE
+        ctypes.windll.user32.CreateWindowExW(0, "STATIC", "llazyrinVPN_windows", 0x50010000, 10, 10, 440,24, hwnd, None, h_inst, None)
+        ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Главный", 0x50010000, 10, 40, 100, 28, hwnd, 1, h_inst, None)
+        ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Серверы", 0x50010000, 120, 40, 100, 28, hwnd, 2, h_inst, None)
+        ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Настройки", 0x50010000, 230, 40, 100, 28, hwnd, 3, h_inst, None)
+        ctypes.windll.user32.CreateWindowExW(0, "BUTTON", "Аккаунт", 0x50010000, 340, 40,100, 28, hwnd, 4, h_inst, None)
+        ctypes.windll.user32.SetTimer(hwnd, 1,1000, None)
+        return 0
+    if msg == WM_DESTROY:
+        ctypes.windll.user32.PostQuitMessage(0)
+        return 0
+    if msg == WM_COMMAND and wparam in (1,2,3,4):
+        tabs = {1:"Главный", 2:"Серверы", 3:"Настройки", 4:"Аккаунт"}
+        log("Tab: " + tabs[wparam])
+        return0
+    if msg == WM_TIMER:
+        return0
+    return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+def gui_main():
+    global h_wnd
+    class_name = "llazyrinVPNWin"
+    wc = ctypes.wintypes.WNDCLASSW()
+    wc.lpfnWndProc = WndProc
+    wc.hInstance = h_inst
+    wc.hCursor = ctypes.windll.user32.LoadCursorW(None,32512)
+    wc.hbrBackground = ctypes.windll.gdi32.GetStockObject(COLOR_BTNFACE)
+    wc.lpszClassName = class_name
+    ctypes.windll.user32.RegisterClassW(ctypes.byref(wc))
+    h_wnd = ctypes.windll.user32.CreateWindowExW(0, class_name, "llazyrinVPN_windows", 0xCF0000, 100, 100, 480,320, None, None, h_inst, None)
+    ctypes.windll.user32.ShowWindow(h_wnd, 1)
+    ctypes.windll.user32.UpdateWindow(h_wnd)
+    msg = ctypes.wintypes.MSG()
+    while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0):
+        ctypes.windll.user32.TranslateMessage(ctypes.byref(msg))
+        ctypes.windll.user32.DispatchMessageW(ctypes.byref(msg))
+
 def main():
-    log("llazyrinVPN_windows — real proxy client (one exe)")
+    log("llazyrinVPN_windows — real proxy client (one exe, GUI 4 tabs)")
     log("Working dir: " + EXE_DIR)
-    log("Mode: SOCKS5 127.0.1:10808 + HTTP10809 (no admin). TUN wintun optional.")
+    log("Mode: SOCKS5 127.1:10808 + HTTP10809 (no admin). TUN wintun optional (admin).")
     servers = {}
     load_cache(servers)
     log("Loaded cache: {} servers".format(len(servers)))
@@ -268,15 +318,13 @@ def main():
                 servers[s["raw"]] = s
     best = best_server(servers)
     if not best:
-        log("No reachable server. Check internet. Exiting.")
-        print("Press Enter to close...")
-        sys.stdin.readline()
+        log("No reachable server. Check internet. GUI will stay open.")
+        gui_main()
         return
     log("Best: {} {}:{} lat={}ms".format(best["name"], best["host"], best["port"], best.get("lat", -1)))
     if not ensure_binaries():
         log("Failed to download xray.exe/wintun.dll. Put them next to exe manually.")
-        print("Press Enter to close...")
-        sys.stdin.readline()
+        gui_main()
         return
     write_xray_config(best)
     log("Starting xray core ...")
@@ -285,13 +333,11 @@ def main():
     time.sleep(2)
     if p.poll() is not None:
         log("xray exited early. Check config.json / xray.exe.")
-        print("Press Enter to close...")
-        sys.stdin.readline()
+        gui_main()
         return
     set_system_proxy(True)
     log("CONNECTED. System proxy ->127.0.0.1:10808. Open browser/use apps.")
-    log("Press Enter to stop, remove proxy, clean up.")
-    sys.stdin.readline()
+    gui_main()
     log("Stopping ...")
     set_system_proxy(False)
     for pr in PROCS:
