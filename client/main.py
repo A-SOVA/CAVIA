@@ -9,6 +9,7 @@ import threading
 import subprocess
 import traceback
 import urllib.request
+import urllib.parse
 import zipfile
 import ctypes
 import ctypes.wintypes as wt
@@ -66,6 +67,7 @@ BUILTIN_SEEDS = [
 ]
 
 SERVERS = {}
+SERVERS_ORDER = []
 PROCS = []
 STATUS = ["Готов", "Нажмите ПОДКЛЮЧИТЬ"]
 MODE = ["tun"]
@@ -153,15 +155,24 @@ def parse_vless(line):
         is_reality = bool(pbk) and sec == "reality"
         if not is_reality and typ != "ws":
             return None
-        name = rest[hm + 1:] if hm != -1 else host
+        name = (rest[hm + 1:] if hm != -1 else host)
+        name = urllib.parse.unquote(name).strip() or host
         return {
-            "name": name[:40], "host": host, "port": port, "uuid": uuid,
+            "name": name[:30], "host": host, "port": port, "uuid": uuid,
             "pbk": pbk, "sni": p.get("sni", host), "sid": p.get("sid", ""),
             "fp": p.get("fp", "chrome"), "flow": p.get("flow", ""),
             "type": typ, "is_reality": is_reality, "raw": line,
         }
     except Exception:
         return None
+
+
+def seed_pool():
+    # официальные узлы всегда доступны, даже без интернета для подписок
+    for seed in BUILTIN_SEEDS:
+        x = parse_vless(seed)
+        if x:
+            SERVERS[x["raw"]] = x
 
 
 def feed(text):
@@ -225,8 +236,14 @@ def ping(host, port, t=1.5):
 
 
 def ping_all():
-    for s in list(SERVERS.values()):
-        s["lat"] = ping(s["host"], s["port"])
+    pool = list(SERVERS.values())
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=20) as ex:
+        lats = list(ex.map(lambda s: ping(s["host"], s["port"], t=1.5), pool))
+    for s, l in zip(pool, lats):
+        s["lat"] = l
+    SERVERS_ORDER[:] = sorted(pool, key=lambda s: (0 if s.get("lat", -1) >= 0 else 1,
+                                                    s.get("lat", 99999)))
 
 
 def best_server(preferred=None):
@@ -406,19 +423,9 @@ def set_proxy(enable):
 
 
 def elevate():
-    import runpy
-    script = globals().get("__file__", "")
-    if os.path.basename(os.path.dirname(script)).lower() == "client" and script.endswith(".py"):
-        args = " ".join(['"%s"' % sys.executable, '"%s"' % script] + sys.argv[1:])
-    else:
-        args = " ".join(['"%s"' % sys.executable, '"%s"' % sys.executable] + sys.argv[1:])
-    rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, EXE_DIR, 1)
-    if rc <= 32:
-        alert("Не удалось запросить права администратора (код %d).\n"
-              "TUN-режим требует прав администратора.\n"
-              "Без них работает только прокси-режим." % rc, APP + " - нужны права администратора")
-        return False
-    return True
+    # перезапускаем свой исполняемый файл с запросом прав администратора (UAC)
+    args = " ".join(['"%s"' % os.path.basename(sys.executable)] + sys.argv[1:])
+    ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, EXE_DIR, 1)
 
 
 def is_admin():
@@ -438,32 +445,59 @@ def cleanup():
             pass
 
 
+def pick_server():
+    # сперва предпочтительный/последний успешный, затем живой seed, затем первый живой
+    if SERVERS_ORDER:
+        return SERVERS_ORDER[0]
+    for s in SERVERS.values():
+        if s.get("lat", -1) >= 0:
+            return s
+    return SERVERS.get(list(SERVERS.keys())[0]) if SERVERS else None
+
+
 def connect_worker():
     try:
         if not SERVERS:
+            seed_pool()
             load_cache()
-            if not SERVERS:
-                STATUS[:] = ["Загрузка подписок...", "21 источник"]
-                fetch_all()
-            bg(lambda: (ping_all(), refresh_list()))
+        if not SERVERS:
+            STATUS[:] = ["Загрузка подписок...", "21 источник"]
+            fetch_all()
         if not SERVERS:
             STATUS[:] = ["Нет узлов", "Проверьте интернет"]
             return
-        STATUS[:] = ["Пингую узлы...", "Всего: %d" % len(SERVERS)]
-        best = best_server(PREFER[0])
+        STATUS[:] = ["Проверяю серверы...", "Всего: %d" % len(SERVERS)]
+        ping_all()
+        best = pick_server()
+        if not best:
+            best = best_server(PREFER[0])
         if not best:
             STATUS[:] = ["Узлы недоступны", "Проверьте интернет"]
             return
         PREFER[0] = best["raw"]
         STATUS[:] = ["Выбран: %s" % best["name"], "%s:%d · %d ms" % (best["host"], best["port"], best.get("lat", -1))]
-        if is_admin() and not FORCE_PROXY[0] and ensure_singbox():
+        tun_ok = is_admin() and not FORCE_PROXY[0] and ensure_singbox()
+        if tun_ok:
             write_tun_config(best)
             STATUS[:] = ["Запуск TUN...", "sing-box · %s" % best["name"]]
             p = subprocess.Popen([SINGBOX_EXE, "run", "-c", TUN_CFG], cwd=EXE_DIR,
                                  creationflags=subprocess.CREATE_NO_WINDOW)
             PROCS.append(p)
-            MODE[0] = "tun"
-        else:
+            time.sleep(3)
+            if p.poll() is not None:
+                # TUN не поднялся — автоматически переходим на прокси
+                log("TUN exited rc=%s, fallback to proxy" % p.returncode)
+                try:
+                    p.terminate()
+                except Exception:
+                    pass
+                PROCS.clear()
+                tun_ok = False
+                STATUS[:] = ["TUN не поднялся — прокси", "xray · %s" % best["name"]]
+            else:
+                MODE[0] = "tun"
+                time.sleep(1)
+        if not tun_ok:
             if not ensure_xray():
                 STATUS[:] = ["Нет ядра", "sing-box/xray не скачались"]
                 return
@@ -514,11 +548,12 @@ def rgb(r, g, b):
 
 C_BG = rgb(13, 17, 23)
 C_CARD = rgb(22, 27, 34)
+C_CARD2 = rgb(30, 36, 44)
 C_ACCENT = rgb(63, 185, 80)
 C_RED = rgb(248, 81, 73)
-C_TEXT = rgb(230, 237, 243)
-C_DIM = rgb(139, 148, 158)
-C_LINE = rgb(48, 54, 61)
+C_TEXT = rgb(233, 239, 245)
+C_DIM = rgb(153, 163, 175)
+C_LINE = rgb(52, 60, 70)
 
 
 class RECT(ctypes.Structure):
@@ -609,6 +644,10 @@ def protos():
     u.SetTimer.restype = ctypes.c_size_t
     u.SetTimer.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint, ctypes.c_void_p]
     u.MessageBoxW.restype = ctypes.c_int
+    sh = ctypes.windll.shell32
+    sh.ShellExecuteW.restype = ctypes.c_size_t
+    sh.ShellExecuteW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                                 ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int]
     u.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
     u.DrawTextW.restype = ctypes.c_int
     u.DrawTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint]
@@ -660,8 +699,9 @@ def paint_button(lp):
         tcol = C_ACCENT if active else C_DIM
         font = h_font
     else:
-        fill(hdc, rc, C_CARD)
-        tcol = C_TEXT
+        pressed = bool(dis.itemState & 0x0020)  # ODS_SELECTED
+        fill(hdc, rc, C_CARD2 if pressed else C_CARD)
+        tcol = C_TEXT if not pressed else C_ACCENT
         font = h_font
     ctypes.windll.gdi32.SetBkMode(ctypes.c_void_p(hdc), 1)
     ctypes.windll.gdi32.SetTextColor(ctypes.c_void_p(hdc), tcol)
@@ -675,17 +715,33 @@ def paint_button(lp):
 LIST_RAW = []
 
 
+def form_name(s):
+    name = s.get("name", "") or s["host"]
+    flag = ""
+    for c in name:
+        if 0x1F300 <= ord(c) <= 0x1FAFF or 0x2600 <= ord(c) <= 0x26FF or 0x2700 <= ord(c) <= 0x27BF:
+            flag += c
+        else:
+            break
+    rest = name[len(flag):].translate({1060: 70, 1040: 65, 1054: 79, 1057: 83, 1058: 84,
+                                       1056: 80, 1057: 67}).strip()
+    if flag:
+        return "%s %s" % (flag, rest if rest else "сервер")
+    return name
+
+
 def refresh_list():
     global LIST_RAW
     if not h_list:
         return
     ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0143, 0, None)  # LB_RESETCONTENT
     LIST_RAW = []
-    for s in list(SERVERS.values())[:200]:
+    order = SERVERS_ORDER or list(SERVERS.values())
+    for s in order[:50]:
         lat = s.get("lat", -1)
-        mark = "* " if s["raw"] == PREFER[0] else "  "
-        label = "%s%s  |  %s:%d  |  %s" % (mark, s["name"], s["host"], s["port"],
-                                           ("%d ms" % lat) if lat >= 0 else "-")
+        mark = "*" if s["raw"] == PREFER[0] else " "
+        ms = ("%d мс" % lat) if lat >= 0 else "-"
+        label = "%s %s | %s:%d | %s" % (mark, form_name(s), s["host"], s["port"], ms)
         LIST_RAW.append(s["raw"])
         ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0180, 0, ctypes.c_wchar_p(label))  # LB_ADDSTRING
 
@@ -707,31 +763,31 @@ def WndProc(hwnd, msg, wp, lp):
     try:
         if msg == WM_CREATE:
             mk = ctypes.windll.user32.CreateWindowExW
-            mk(0, "STATIC", APP + "  " + VER, 0x50000000, 16, 10, 460, 24, hwnd, None, h_inst, None)
+            mk(0, "STATIC", APP + "  " + VER, 0x50000000, 20, 12, 580, 26, hwnd, None, h_inst, None)
             for i, (cid, label) in enumerate([(10, "Главный"), (11, "Серверы"),
                                               (12, "Настройки"), (13, "Аккаунт")]):
                 CTRL_TEXT[cid] = label
                 h_tab[i] = mk(0, "BUTTON", label, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                              16 + i * 118, 42, 112, 26, hwnd, cid, h_inst, None)
-            h_status = mk(0, "STATIC", "", 0x50000000, 16, 78, 460, 26, hwnd, None, h_inst, None)
-            h_hint = mk(0, "STATIC", "", 0x50000000, 16, 104, 460, 22, hwnd, None, h_inst, None)
+                              20 + i * 146, 44, 140, 28, hwnd, cid, h_inst, None)
+            h_status = mk(0, "STATIC", "", 0x50000000, 20, 80, 580, 26, hwnd, None, h_inst, None)
+            h_hint = mk(0, "STATIC", "", 0x50000000, 20, 106, 580, 22, hwnd, None, h_inst, None)
             CTRL_TEXT[1] = "ПОДКЛЮЧИТЬ"
             h_connect = mk(0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                           16, 134, 460, 46, hwnd, 1, h_inst, None)
+                           20, 136, 580, 54, hwnd, 1, h_inst, None)
             h_list = mk(0, "LISTBOX", "", WS_CHILD | WS_VSCROLL | WS_BORDER | LBS_NOINTEGRALHEIGHT,
-                        16, 192, 460, 150, hwnd, 2, h_inst, None)
+                        20, 200, 580, 240, hwnd, 2, h_inst, None)
             CTRL_TEXT[20] = "Обновить список"
             h_refresh = mk(0, "BUTTON", "", WS_CHILD | BS_OWNERDRAW,
-                           16, 348, 150, 28, hwnd, 20, h_inst, None)
-            h_settings = mk(0, "STATIC", "", 0x50000000, 16, 192, 460, 180, hwnd, None, h_inst, None)
-            h_account = mk(0, "STATIC", "", 0x50000000, 16, 192, 460, 180, hwnd, None, h_inst, None)
+                           20, 448, 200, 32, hwnd, 20, h_inst, None)
+            h_settings = mk(0, "STATIC", "", 0x50000000, 20, 200, 580, 280, hwnd, None, h_inst, None)
+            h_account = mk(0, "STATIC", "", 0x50000000, 20, 200, 580, 280, hwnd, None, h_inst, None)
             ctypes.windll.user32.SetWindowTextW(ctypes.c_void_p(h_settings),
                 "Режим: автоматически\r\n"
                 "· Запуск от администратора -> TUN (весь трафик через туннель, sing-box + wintun)\r\n"
                 "· Без прав администратора -> прокси SOCKS5/HTTP 127.0.0.1:10808/10809 (xray)\r\n\r\n"
                 "Источники: vpn.llazyrin.ru/sub, llazyrin.online API, GitHub-подписки, встроенные узлы\r\n"
                 "Кэш: sub_cache.txt рядом с exe\r\nЛог: llazyrinVPN.log\r\n"
-                "Ядра: sing-box.exe и xray.exe скачиваются при первом запуске")
+                "Ядра: sing-box.exe и xray.exe упакованы в exe")
             ctypes.windll.user32.SetWindowTextW(ctypes.c_void_p(h_account),
                 "Аккаунт не используется.\r\n\r\n"
                 "Версия интерфейса соответствует llazyrinVPN " + VER + ".\r\n"
@@ -753,7 +809,17 @@ def WndProc(hwnd, msg, wp, lp):
                 set_tab(cid - 10)
                 ctypes.windll.user32.InvalidateRect(ctypes.c_void_p(hwnd), None, True)
             elif cid == 20:
-                threading.Thread(target=lambda: (fetch_all(), refresh_list()), daemon=True).start()
+                threading.Thread(target=lambda: (fetch_all(), ping_all(), refresh_list()), daemon=True).start()
+            elif cid == 2 and (wp >> 16) == 1:  # LBN_SELCHANGE в списке
+                idx = ctypes.windll.user32.SendMessageW(ctypes.c_void_p(h_list), 0x0188, 0, None)  # LB_GETCURSEL
+                if 0 <= idx < len(LIST_RAW):
+                    raw = LIST_RAW[idx]
+                    srv = SERVERS.get(raw)
+                    if srv:
+                        PREFER[0] = raw
+                        STATUS[:] = ["Выбран: %s" % srv["name"], "%s:%d" % (srv["host"], srv["port"])]
+                        refresh_list()
+                        ctypes.windll.user32.InvalidateRect(ctypes.c_void_p(hwnd), None, True)
             return 0
         if msg == WM_DRAWITEM:
             return paint_button(lp)
@@ -763,8 +829,8 @@ def WndProc(hwnd, msg, wp, lp):
             return h_brush_bg
         if msg == WM_CTLCOLORLISTBOX:
             ctypes.windll.gdi32.SetTextColor(ctypes.c_void_p(wp), C_TEXT)
-            ctypes.windll.gdi32.SetBkColor(ctypes.c_void_p(wp), C_CARD)
-            return ctypes.windll.gdi32.CreateSolidBrush(C_CARD)
+            ctypes.windll.gdi32.SetBkColor(ctypes.c_void_p(wp), C_BG)
+            return h_brush_bg
         if msg == WM_ERASEBKGND:
             rc = RECT()
             ctypes.windll.user32.GetClientRect(ctypes.c_void_p(hwnd), ctypes.byref(rc))
@@ -805,7 +871,7 @@ def gui_main():
     if not ctypes.windll.user32.RegisterClassW(ctypes.byref(wc)):
         log("RegisterClassW err=%d" % ctypes.windll.kernel32.GetLastError())
     h_wnd = ctypes.windll.user32.CreateWindowExW(0, name, APP + " " + VER,
-                                                 0x00CF0000, 160, 100, 500, 430,
+                                                 0x00CF0000, 140, 60, 620, 520,
                                                  None, None, ctypes.c_void_p(h_inst), None)
     if not h_wnd:
         raise RuntimeError("CreateWindowExW failed err=%d" % ctypes.windll.kernel32.GetLastError())
@@ -825,6 +891,7 @@ def main():
         FORCE_PROXY[0] = True
     if not is_admin() and not FORCE_PROXY[0]:
         elevate()
+        os._exit(0)
 
     protos()
     try:
